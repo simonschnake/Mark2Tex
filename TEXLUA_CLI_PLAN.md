@@ -16,14 +16,17 @@ Die Python-CLI (`cli/mark2tex_cli/`, rund 650 Zeilen) wird durch eine Teal-CLI e
 
 Die Prototypen aus Phase 1 und 2 sind als erste Teal-CLI umgesetzt: `src/cli/mark2tex-cli.tl`, generiert nach `mark2tex-cli.lua` (`make teal-gen`, geprüft von `make teal-check`). Aufruf: `texlua mark2tex-cli.lua SOURCE [optionen]`.
 
-- **Optionen:** `-o`, `--format text|handout|slides`, `--title`, `--author`, `--date`, `--instructor`, `--watch`, `--verbose`, `--version`. Argumente werden noch von Hand geparst, nicht mit `argparse.lua`.
+- **Optionen:** alle der Python-CLI außer den gestrichenen (`--cache`, `--cache-format`, `--keep-build`, `--watch-delay`, `--log`). Neu sind `--clean` und `--clean-all`. Argumente werden von Hand geparst, nicht mit `argparse.lua`.
+- **Eigene Templates, Titelbild, Bibliographie:** werden unter festen Namen ins Build-Verzeichnis verlinkt (`document.tex`, `mark2tex-title-image.*`, `mark2tex-bibliography-N.bib`). TeX sieht keine Nutzerpfade, und Watch erkennt Änderungen an allen Eingaben, auch an Dateien, die das Template selbst einbindet.
+- **Bibliographie:** biblatex wird geladen, sobald `.bib`-Dateien angegeben sind (Python: nur bei Zitaten). Die eingebauten Layouts drucken das Verzeichnis nur bei Zitaten. `\ifMarkTwoTeXHasBibliography` ist für eigene Templates jetzt wahr, sobald eine Bibliographie angegeben ist. Das README muss angepasst werden. Mit gesetztem `$MARK2TEX_BIBLIOGRAPHY` läuft Biber deshalb auch bei Dokumenten ohne Zitate.
+- **Vergleich mit Python:** gleicher PDF-Text, gleiche Seitenzahl, gleiches Papierformat und gleiche Bildanzahl für 9 Layout- und Folienkombinationen, 5 Bibliographie-Fälle und 4 eigene Templates (davon 2 aus `examples/cli/`).
 - **Build-Verzeichnis:** `${XDG_CACHE_HOME:-~/.cache}/mark2tex/builds/<hash>`, eines pro Ziel-PDF. Titel und andere Optionen ändern nur `document.tex`. Ein unveränderter zweiter Lauf dauert etwa 0,1 s statt etwa 5 s.
 - **Aufräumen:** Bei jedem Aufruf werden Build-Verzeichnisse entfernt, deren Quelle fehlt oder die 30 Tage unbenutzt sind (Datei `mark2tex-build` mit Quelle, Ziel und Zeitpunkt der letzten Nutzung). Von Hand: `--clean SOURCE` und `--clean-all`.
 - **Sperre:** `mark2tex-lock/pid` während eines Builds oder Watch. Im Watch-Modus geht die PID per `os.exec` an latexmk über. Ein zweiter Build desselben PDFs wird abgelehnt. Gesperrte Verzeichnisse werden nie entfernt, und die Sperre eines toten Prozesses wird übernommen.
 - **Konvertierung:** im LuaLaTeX-Lauf über eine generierte Lua-Datei mit denselben Einstellungen wie `scripts/convert.lua`. Der PDF-Text ist für Text, Handout und Folien (Lehrerausgabe) identisch mit der Python-CLI.
 - **Watch:** `latexmk -pvc` per `os.exec` mit Hooks. Erkennt Änderungen an der `.md`, läuft nach Fehlern weiter, und nach `kill` bleibt kein Prozess übrig.
-- **Tests:** `make cli-texlua` (`tests/cli_texlua.lua`, 15 Tests, auch in der CI). Dazu manuell geprüft: SIGTERM nur an die CLI beendet die Kinder per SIGPIPE in etwa 1 s.
-- **Noch nicht drin:** eigene Templates, Titelbild, Bibliographien, Papier, Sprache, Schriftgröße, TOC, Nummerierung, Schreibrand, Footer, Speaker Notes, `--slide-level`, `--h1`, `--log`, `--log-file`, Format-Cache, Installation über TeX Live. Templates kommen noch aus `cli/mark2tex_cli/templates`.
+- **Tests:** `make cli-texlua` (`tests/cli_texlua.lua`, 24 Tests, auch in der CI). Dazu manuell geprüft: SIGTERM nur an die CLI beendet die Kinder per SIGPIPE in etwa 1 s.
+- **Noch nicht drin:** Format-Cache und Installation über TeX Live. Templates kommen noch aus `cli/mark2tex_cli/templates`.
 - **Bekannte Unschönheit:** Im Watch-Modus schreibt latexmk trotz `-silent` Statuszeilen nach stdout.
 
 ## Ausgangslage

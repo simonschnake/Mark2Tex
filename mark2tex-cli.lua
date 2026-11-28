@@ -9,6 +9,7 @@
 
 
 
+
 local lfs = require("lfs")
 
 local VERSION = "0.2.0"
@@ -32,6 +33,8 @@ local SLIDE_FOOTER = [[\setbeamertemplate{footline}{%
 
 
 
+
+
 local CONTENT_LOADER = [[
 local settings = dofile("mark2tex-settings.lua")
 local path = kpse.find_file("mark2tex.lua", "lua") or kpse.find_file("mark2tex.lua")
@@ -45,10 +48,19 @@ if not output then
   tex.error("Mark2TeX failed to convert " .. settings.source, { err or "unknown error" })
   return
 end
+local file = io.open(output, "rb")
+local fragment = file and file:read("a") or ""
+if file then file:close() end
+if fragment:find("\\%a*cite%a*%*?%s*[%[{]") then
+  tex.sprint("\\gdef\\MarkTwoTeXHasCitations{}")
+end
 tex.sprint("\\input{" .. output:gsub("\\", "/") .. "}")
 ]]
 
 
+local PRINT_BIBLIOGRAPHY = "\\ifdefined\\MarkTwoTeXHasCitations\\printbibliography\\fi"
+local PRINT_SLIDE_BIBLIOGRAPHY = "\\ifdefined\\MarkTwoTeXHasCitations{\\setbeamertemplate{frametitle continuation}{}" ..
+"\\begin{frame}[t,allowframebreaks]{\\refname}\\printbibliography[heading=none]\\end{frame}}\\fi"
 
 
 
@@ -61,6 +73,32 @@ tex.sprint("\\input{" .. output:gsub("\\", "/") .. "}")
 
 
 
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+local BIBLIOGRAPHY_VARIABLE = "MARK2TEX_BIBLIOGRAPHY"
 
 local USAGE = [[
 usage: mark2tex SOURCE [options]
@@ -73,18 +111,35 @@ output PDF. Directories whose source is gone or that have not been used for
 30 days are removed automatically.
 
 options:
-  -o, --output FILE   output PDF (default: beside the input)
-  --format FORMAT     text, handout or slides (default: text)
-  --title TEXT        document title as plain text
-  --author TEXT       author as plain text
-  --date TEXT         date as plain text
-  --instructor        build the instructor edition
-  --watch             rebuild whenever an input changes
-  -v, --verbose       stream the LaTeX output
-  --clean             remove the build directory for this output
-  --clean-all         remove every build directory not in use
-  --version           print the version
-  -h, --help          print this help
+  -o, --output FILE        output PDF (default: beside the input)
+  --format FORMAT          text, handout or slides (default: text)
+  --title TEXT             document title as plain text
+  --author TEXT            author as plain text
+  --date TEXT              date as plain text
+  --paper a4|letter        paper size (default: a4)
+  --language NAME          Babel language (default: ngerman)
+  --font-size 10|11|12     body size in points
+  --template stix|FILE     built-in STIX layout or a complete LaTeX template
+  --title-image FILE       title image for a custom template (PNG, JPEG, PDF)
+  --toc                    insert a table of contents
+  --numbered               number section headings
+  --writing-margin         reserve a 72 mm right margin
+  --no-footer              hide the footer and page numbers
+  --slide-level 1-6        slide heading level (default: 2)
+  --h1 section|frame|hide  H1 handling on slides (default: section)
+  --instructor             build the instructor edition
+  --speaker-notes          show presenter notes on a second screen
+  --bibliography FILE      cite from this .bib file; repeatable, added to
+                           the files in $MARK2TEX_BIBLIOGRAPHY
+  --no-bibliography        ignore $MARK2TEX_BIBLIOGRAPHY
+  --citation-style STYLE   biblatex style (default: numeric)
+  --log-file FILE          copy the LaTeX log to a .log file
+  --watch                  rebuild whenever an input changes
+  -v, --verbose            stream the LaTeX output
+  --clean                  remove the build directory for this output
+  --clean-all              remove every build directory not in use
+  --version                print the version
+  -h, --help               print this help
 ]]
 
 local function fail(message)
@@ -146,10 +201,25 @@ local function write_file(path, content)
 end
 
 
+
 local function update_file(path, content)
+   if lfs.symlinkattributes(path, "mode") == "link" then os.remove(path) end
    if not is_file(path) or read_file(path) ~= content then
       write_file(path, content)
    end
+end
+
+
+local function link_file(target, path)
+
+   if lfs.symlinkattributes(path, "mode") then os.remove(path) end
+   local ok, err = lfs.link(target, path, true)
+   if not ok then error(err, 0) end
+end
+
+
+local function remove_file(path)
+   if lfs.symlinkattributes(path, "mode") then os.remove(path) end
 end
 
 local function make_directories(path)
@@ -208,10 +278,25 @@ local function lua_literal(value)
 end
 
 local function parse_arguments(arguments)
-   local options = { format = "text", author = "", date = "" }
+   local options = {
+      format = "text", author = "", date = "", paper = "a4", language = "ngerman",
+      template = "stix", citation_style = "numeric", bibliography = {},
+   }
    local takes_value = {
       ["-o"] = "output", ["--output"] = "output", ["--format"] = "format",
       ["--title"] = "title", ["--author"] = "author", ["--date"] = "date",
+      ["--paper"] = "paper", ["--language"] = "language", ["--font-size"] = "font_size",
+      ["--template"] = "template", ["--title-image"] = "title_image",
+      ["--slide-level"] = "slide_level", ["--h1"] = "h1",
+      ["--citation-style"] = "citation_style", ["--log-file"] = "log_file",
+      ["--bibliography"] = "bibliography",
+   }
+   local flags = {
+      ["--instructor"] = "instructor", ["--dozent"] = "instructor", ["--watch"] = "watch",
+      ["-v"] = "verbose", ["--verbose"] = "verbose", ["--clean"] = "clean", ["--clean-all"] = "clean_all",
+      ["--toc"] = "toc", ["--numbered"] = "numbered", ["--writing-margin"] = "writing_margin",
+      ["--no-footer"] = "no_footer", ["--speaker-notes"] = "speaker_notes",
+      ["--no-bibliography"] = "no_bibliography",
    }
    local index = 1
    while index <= #arguments do
@@ -226,17 +311,13 @@ local function parse_arguments(arguments)
             value = arguments[index]
             if value == nil then fail(name .. " expects a value") end
          end
-         (options)[field] = value
-      elseif argument == "--instructor" or argument == "--dozent" then
-         options.instructor = true
-      elseif argument == "--watch" then
-         options.watch = true
-      elseif argument == "-v" or argument == "--verbose" then
-         options.verbose = true
-      elseif argument == "--clean" then
-         options.clean = true
-      elseif argument == "--clean-all" then
-         options.clean_all = true
+         if field == "bibliography" then
+            table.insert(options.bibliography, value)
+         else
+            (options)[field] = value
+         end
+      elseif flags[argument] then
+         (options)[flags[argument]] = true
       elseif argument == "--version" then
          print("mark2tex " .. VERSION)
          os.exit(0)
@@ -258,15 +339,54 @@ local function parse_arguments(arguments)
    end
    if options.clean and options.watch then fail("--clean and --watch exclude each other") end
    if not options.source then fail("expected a source file\n" .. USAGE) end
-   if options.format ~= "text" and options.format ~= "handout" and options.format ~= "slides" then
-      fail("--format expects text, handout or slides")
+   local choices = {
+      { "format", "--format", "text", "handout", "slides" },
+      { "paper", "--paper", "a4", "letter" },
+      { "font_size", "--font-size", "10", "11", "12" },
+      { "slide_level", "--slide-level", "1", "2", "3", "4", "5", "6" },
+      { "h1", "--h1", "section", "frame", "hide" },
+   }
+   for _, choice in ipairs(choices) do
+      local value = (options)[choice[1]]
+      if value ~= nil then
+         local allowed = false
+         for position = 3, #choice do allowed = allowed or value == choice[position] end
+         if not allowed then
+            fail(("%s expects one of %s"):format(choice[2], table.concat(choice, ", ", 3)))
+         end
+      end
    end
    return options
 end
 
+local function extension_of(path)
+   return (path:match("%.([^./]+)$") or ""):lower()
+end
+
+
+local function bibliography_files(options)
+   local entries = {}
+   if not options.no_bibliography then
+      for entry in (os.getenv(BIBLIOGRAPHY_VARIABLE) or ""):gmatch("[^:]+") do entries[#entries + 1] = entry end
+   end
+   for _, entry in ipairs(options.bibliography) do entries[#entries + 1] = entry end
+   local files = {}
+   local seen = {}
+   for _, entry in ipairs(entries) do
+      local path = absolute(entry)
+      if extension_of(path) ~= "bib" then fail("bibliography must be a .bib file: " .. path) end
+      if not is_file(path) then fail("bibliography file not found: " .. path) end
+      if not seen[path] then
+         seen[path] = true
+         files[#files + 1] = path
+      end
+   end
+   return files
+end
+
 local function validate(options)
    local source = absolute(options.source)
-   local extension = (source:match("%.([^./]+)$") or ""):lower()
+   local extension = extension_of(source)
    if extension ~= "md" and extension ~= "markdown" then fail("input must be a .md or .markdown file") end
 
    if not is_file(source) and not options.clean then fail("source file not found: " .. source) end
@@ -277,15 +397,57 @@ local function validate(options)
    else
       local suffix = options.format == "text" and "" or "-" .. options.format
       if options.instructor then suffix = suffix .. "-dozent" end
+      if options.speaker_notes then suffix = suffix .. "-speaker-notes" end
       options.output = source:gsub("%.[^./]+$", "") .. suffix .. ".pdf"
    end
    if not options.output:lower():match("%.pdf$") or is_directory(options.output) or
       not is_directory(directory_of(options.output)) or options.output == source then
       fail("expected a separate .pdf file in an existing directory: " .. options.output)
    end
-
    if options.clean then return end
-   for _, command in ipairs({ "latexmk", "lualatex" }) do
+
+   if options.template ~= "stix" then
+      options.custom_template = absolute(options.template)
+      if extension_of(options.custom_template) ~= "tex" then fail("--template expects stix or a .tex file") end
+      if not is_file(options.custom_template) then fail("template not found: " .. options.custom_template) end
+   end
+   if options.title_image then
+      options.title_image = absolute(options.title_image)
+      if not options.custom_template then fail("--title-image requires a custom LaTeX template") end
+      local image = extension_of(options.title_image)
+      if image ~= "png" and image ~= "jpg" and image ~= "jpeg" and image ~= "pdf" then
+         fail("--title-image expects a PNG, JPEG or PDF file")
+      end
+      if not is_file(options.title_image) then fail("title image not found: " .. options.title_image) end
+   end
+   for _, input in ipairs({ options.custom_template, options.title_image }) do
+      if input == options.output then fail("output PDF must be separate from template inputs") end
+   end
+   local slides = options.format == "slides"
+   if slides and not options.custom_template and
+      (options.paper ~= "a4" or options.writing_margin or options.numbered or options.toc) then
+      fail("--paper letter, --writing-margin, --numbered and --toc apply to text and handout")
+   end
+   if options.speaker_notes and not slides then fail("--speaker-notes requires --format slides") end
+   if options.h1 and not slides then fail("--h1 requires --format slides") end
+   if options.slide_level and options.format == "text" then fail("--slide-level requires --format handout or slides") end
+   if not options.language:match("^%a[%w-]*$") then fail("--language must be one Babel language name") end
+   if not options.citation_style:match("^%a[%w-]*$") then fail("--citation-style must be one biblatex style name") end
+   if options.no_bibliography and #options.bibliography > 0 then
+      fail("--no-bibliography only turns off $" .. BIBLIOGRAPHY_VARIABLE .. "; drop one of them")
+   end
+   options.bibliography_files = bibliography_files(options)
+   if options.log_file then
+      options.log_file = absolute(options.log_file)
+      if extension_of(options.log_file) ~= "log" or is_directory(options.log_file) or
+         not is_directory(directory_of(options.log_file)) or options.log_file == source then
+         fail("expected a separate .log file in an existing directory: " .. options.log_file)
+      end
+   end
+
+   local commands = { "latexmk", "lualatex" }
+   if #options.bibliography_files > 0 then commands[#commands + 1] = "biber" end
+   for _, command in ipairs(commands) do
       local probe = io.popen("command -v " .. command .. " 2>/dev/null")
       local found = probe:read("a")
       probe:close()
@@ -462,58 +624,173 @@ local function clean_all()
 end
 
 
-local function stage(build, options, templates)
-   local slides = options.format == "slides"
-   local common = render(read_file(templates .. "/common.tex"), { BODY = "\\fontsize{12.75bp}{19.125bp}\\selectfont" })
-   update_file(build .. "/common.tex", common)
+local function bibliography_setup(options, resources)
+   local lines = {
+      "\\usepackage[autostyle]{csquotes}",
+      "\\usepackage[backend=biber,style=" .. options.citation_style .. "]{biblatex}",
+   }
+   for _, name in ipairs(resources) do lines[#lines + 1] = "\\addbibresource{" .. name .. "}" end
+   return table.concat(lines, "\n")
+end
 
+
+local function stage_bibliography(build, options)
+   local resources = {}
+   for index, path in ipairs(options.bibliography_files) do
+      resources[index] = ("mark2tex-bibliography-%d.bib"):format(index)
+      link_file(path, build .. "/" .. resources[index])
+   end
+   for name in lfs.dir(build) do
+      local index = tonumber(name:match("^mark2tex%-bibliography%-(%d+)%.bib$"))
+      if index and index > #resources then remove_file(build .. "/" .. name) end
+   end
+   return resources
+end
+
+local function stage_builtin(build, options, templates, resources)
+   local slides = options.format == "slides"
+   local body = "\\fontsize{12.75bp}{19.125bp}\\selectfont"
+   if options.font_size then
+      local size = tonumber(options.font_size)
+      body = ("\\fontsize{%dpt}{%gpt}\\selectfont"):format(size, size * 1.5)
+   end
+   update_file(build .. "/common.tex", render(read_file(templates .. "/common.tex"), { BODY = body }))
+
+   local footer = slides and SLIDE_FOOTER or ""
+   if options.no_footer then
+      footer = slides and "\\setbeamertemplate{footline}{}" or "\\pagestyle{empty}"
+   end
    local values = {
-      PAPER = "a4", SIZE = "11", LANGUAGE = "ngerman",
-      MARGINS = "textwidth=155mm,top=27mm,bottom=25mm",
-      NUMBERING = "0", TOC = "",
+      PAPER = options.paper, SIZE = options.font_size or "11", LANGUAGE = options.language,
+      MARGINS = options.writing_margin and "left=18mm,right=72mm,top=20mm,bottom=20mm" or
+      "textwidth=155mm,top=27mm,bottom=25mm",
+      NUMBERING = options.numbered and "3" or "0",
+      TOC = options.toc and "\\tableofcontents\\clearpage" or "",
       TITLE = latex_text(options.title or ""), AUTHOR = latex_text(options.author), DATE = latex_text(options.date),
       TITLEPAGE = options.title and (slides and "\\begin{frame}\\titlepage\\end{frame}" or "\\maketitle") or "",
-      FRAGMENT = "mark2tex-content", FOOTER = slides and SLIDE_FOOTER or "", NOTES = "",
+      FRAGMENT = "mark2tex-content", FOOTER = footer,
+      NOTES = options.speaker_notes and "\\setbeameroption{show notes on second screen=right}" or "",
 
-      BIBLIOGRAPHY = "\\ProvideDocumentCommand{\\parencite}{o m}{\\IfValueTF{#1}{\\cite[#1]{#2}}{\\cite{#2}}}",
-      PRINTBIBLIOGRAPHY = "",
+
+      BIBLIOGRAPHY = #resources > 0 and bibliography_setup(options, resources) or
+      "\\ProvideDocumentCommand{\\parencite}{o m}{\\IfValueTF{#1}{\\cite[#1]{#2}}{\\cite{#2}}}",
+      PRINTBIBLIOGRAPHY = #resources == 0 and "" or (slides and PRINT_SLIDE_BIBLIOGRAPHY or PRINT_BIBLIOGRAPHY),
    }
    local template = read_file(templates .. "/" .. (slides and "slides.tex" or "article.tex"))
    update_file(build .. "/document.tex", render(template, values))
+   remove_file(build .. "/mark2tex-template.tex")
+end
+
+
+
+local function stage_custom(build, options, resources)
+   local image_name = ""
+   for _, extension in ipairs({ "png", "jpg", "jpeg", "pdf" }) do
+      remove_file(build .. "/mark2tex-title-image." .. extension)
+   end
+   if options.title_image then
+      image_name = "mark2tex-title-image." .. extension_of(options.title_image)
+      link_file(options.title_image, build .. "/" .. image_name)
+   end
+   local values = {
+      { "Title", latex_text(options.title or "") }, { "Author", latex_text(options.author) },
+      { "Date", latex_text(options.date) }, { "Format", options.format }, { "Paper", options.paper },
+      { "Language", options.language }, { "FontSize", options.font_size or "" },
+      { "SlideLevel", options.slide_level or "2" }, { "TitleImage", image_name },
+      { "Content", "\\input{mark2tex-content}" }, { "CitationStyle", options.citation_style },
+      { "BibliographySetup", #resources > 0 and bibliography_setup(options, resources) or "" },
+   }
+   local switches = {
+      { "HasTitle", options.title ~= nil }, { "HasTitleImage", image_name ~= "" },
+      { "Dozent", options.instructor or false }, { "SpeakerNotes", options.speaker_notes or false },
+      { "NoFooter", options.no_footer or false }, { "WritingMargin", options.writing_margin or false },
+      { "Numbered", options.numbered or false }, { "TOC", options.toc or false },
+      { "HasBibliography", #resources > 0 },
+   }
+   local lines = {}
+   for _, entry in ipairs(values) do
+      lines[#lines + 1] = ("\\newcommand{\\MarkTwoTeX%s}{%s}"):format(entry[1], entry[2])
+   end
+   for _, entry in ipairs(switches) do
+      local name = entry[1]
+      lines[#lines + 1] = "\\newif\\ifMarkTwoTeX" .. name
+      if entry[2] then lines[#lines + 1] = "\\MarkTwoTeX" .. name .. "true" end
+   end
+   lines[#lines + 1] = "\\newcommand{\\MarkTwoTeXHideDozent}{}"
+   update_file(build .. "/mark2tex-template.tex", table.concat(lines, "\n") .. "\n")
+   link_file(options.custom_template, build .. "/document.tex")
+   remove_file(build .. "/common.tex")
+end
+
+
+local function stage(build, options, templates)
+   local resources = stage_bibliography(build, options)
+   if options.custom_template then
+      stage_custom(build, options, resources)
+   else
+      stage_builtin(build, options, templates, resources)
+   end
 
    local config = { document_id = options.source }
    if options.format ~= "text" then
       config.profile = options.format
-      config.slide_level = "2"
-      config.standalone_learning_blocks = slides
+      config.slide_level = options.slide_level or "2"
+      config.standalone_learning_blocks = options.format == "slides"
    end
    if options.instructor then config.audience = "instructor" end
+   if options.h1 then config.h1 = options.h1 end
    update_file(build .. "/mark2tex-settings.lua",
    "return " .. lua_literal({ source = options.source, config = config }) .. "\n")
    update_file(build .. "/mark2tex-content-loader.lua", CONTENT_LOADER)
    update_file(build .. "/mark2tex-content.tex", "\\directlua{dofile('mark2tex-content-loader.lua')}\n")
 end
 
-local function set_search_paths(root, source)
-   local source_directory = directory_of(source)
+
+
+
+local function set_search_paths(root, options)
+   local local_directories = { directory_of(options.source) }
+   if options.custom_template and directory_of(options.custom_template) ~= local_directories[1] then
+      local_directories[2] = directory_of(options.custom_template)
+   end
+   local locals = table.concat(local_directories, ":")
    for _, entry in ipairs({
-         { "TEXINPUTS", ".:" .. root .. ":" .. source_directory },
-         { "LUAINPUTS", root .. ":" .. source_directory },
+         { "TEXINPUTS", ".:" .. root .. ":" .. locals },
+         { "LUAINPUTS", root .. ":" .. locals },
       }) do
-      local inherited = os.getenv(entry[1]) or ""
-      texos.setenv(entry[1], entry[2] .. ":" .. inherited .. (inherited:sub(-1) == ":" and "" or ":"))
+      local parts = { entry[2] }
+      for part in ((os.getenv(entry[1]) or "") .. ":"):gmatch("([^:]*):") do
+         if part ~= "" then parts[#parts + 1] = part:sub(1, 1) == "/" and part or absolute(part) end
+      end
+
+      texos.setenv(entry[1], table.concat(parts, ":") .. ":")
    end
 end
 
-local LATEXMK = {
-   "latexmk", "-norc", "-lualatex", "-recorder", "-bibtex-",
-   "-halt-on-error", "-file-line-error", "-no-shell-escape",
-}
+
+local function latexmk_command(options)
+   return {
+      "latexmk", "-norc", "-lualatex", "-recorder",
+      #options.bibliography_files > 0 and "-bibtex" or "-bibtex-",
+      "-halt-on-error", "-file-line-error", "-no-shell-escape",
+   }
+end
+
+
+local function log_of(build)
+   for _, name in ipairs({ "document.log", "build.log" }) do
+      if is_file(build .. "/" .. name) then return build .. "/" .. name end
+   end
+end
+
+local function copy_log(build, log_file)
+   local log = log_of(build)
+   if log_file and log then publish(log, log_file) end
+end
 
 local function print_log_tail(build)
-   local log = build .. "/document.log"
-   if not is_file(log) then log = build .. "/build.log" end
-   if not is_file(log) then return end
+   local log = log_of(build)
+   if not log then return end
    local lines = {}
    for line in (read_file(log) .. "\n"):gmatch("(.-)\r?\n") do lines[#lines + 1] = line end
    for index = math.max(1, #lines - 40), #lines do io.stderr:write(lines[index], "\n") end
@@ -523,7 +800,7 @@ end
 local function build_once(build, options)
    io.stderr:write("Compiling ", options.source:match("[^/]+$"), "…\n")
    local command = {}
-   for _, part in ipairs(LATEXMK) do command[#command + 1] = shell_quote(part) end
+   for _, part in ipairs(latexmk_command(options)) do command[#command + 1] = shell_quote(part) end
    command[#command + 1] = "-interaction=nonstopmode"
    command[#command + 1] = "document.tex"
 
@@ -535,6 +812,7 @@ local function build_once(build, options)
    end
    log:close()
    local _, _, status = pipe:close()
+   copy_log(build, options.log_file)
    if status ~= 0 or not is_file(build .. "/document.pdf") then
       if not options.verbose then print_log_tail(build) end
       io.stderr:write("mark2tex: LaTeX compilation failed\n")
@@ -559,13 +837,13 @@ local function watch(build, options)
       return table.concat(parts, " ")
    end
    update_file(build .. "/mark2tex.latexmkrc", table.concat({
-      "$success_cmd = " .. perl_string(hook("--hook-success", build, options.output)) .. ";",
-      "$failure_cmd = " .. perl_string(hook("--hook-failure", build)) .. ";",
+      "$success_cmd = " .. perl_string(hook("--hook-success", build, options.output, options.log_file)) .. ";",
+      "$failure_cmd = " .. perl_string(hook("--hook-failure", build, options.log_file)) .. ";",
       "",
    }, "\n"))
    assert(lfs.chdir(build))
    local command = {}
-   for _, part in ipairs(LATEXMK) do command[#command + 1] = part end
+   for _, part in ipairs(latexmk_command(options)) do command[#command + 1] = part end
    for _, part in ipairs({ "-r", "mark2tex.latexmkrc", "-pvc", "-view=none" }) do command[#command + 1] = part end
    if not options.verbose then command[#command + 1] = "-silent" end
    command[#command + 1] = "-interaction=nonstopmode"
@@ -580,10 +858,12 @@ local function run_hook(arguments)
 
    if arguments[2] then lfs.touch(arguments[2] .. "/" .. MARKER) end
    if arguments[1] == "--hook-success" and arguments[2] and arguments[3] then
+      copy_log(arguments[2], arguments[4])
       publish(arguments[2] .. "/document.pdf", arguments[3])
       print(arguments[3])
       return 0
    elseif arguments[1] == "--hook-failure" and arguments[2] then
+      copy_log(arguments[2], arguments[3])
       print_log_tail(arguments[2])
       io.stderr:write("mark2tex: LaTeX compilation failed; waiting for changes\n")
       return 0
@@ -611,7 +891,7 @@ local function main(arguments)
       mark_used(build, options)
       prune(build, options.verbose)
       stage(build, options, templates)
-      set_search_paths(root, options.source)
+      set_search_paths(root, options)
       if options.watch then
          watch(build, options)
       end

@@ -118,11 +118,294 @@ test("keeps the previous PDF when LaTeX fails", function()
 end)
 
 test("rejects invalid arguments", function()
-	for _, arguments in ipairs({ "", "notes.txt", "notes.md --format poster", "missing.md", "notes.md -o notes.md" }) do
-		local code = mark2tex(arguments)
-		assert(code == 2, arguments .. ": expected exit code 2, got " .. tostring(code))
+	write(work .. "/layout.tex", "\\documentclass{article}\n")
+	write(work .. "/cover.png", "")
+	for _, arguments in ipairs({
+		"", "notes.txt", "notes.md --format poster", "missing.md", "notes.md -o notes.md",
+		"notes.md --paper a5", "notes.md --font-size 9", "notes.md --format slides --slide-level 7",
+		"notes.md --format slides --h1 chapter", "notes.md --h1 frame", "notes.md --slide-level 3",
+		"notes.md --speaker-notes", "notes.md --format slides --paper letter", "notes.md --format slides --toc",
+		"notes.md --title-image cover.png", "notes.md --template layout.txt", "notes.md --template missing.tex",
+		"notes.md --template layout.tex --title-image layout.tex", "notes.md --language 'en gb'",
+		"notes.md --citation-style 'a b'", "notes.md --bibliography missing.bib", "notes.md --bibliography notes.md",
+		"notes.md --bibliography refs.bib --no-bibliography", "notes.md --log-file notes.txt",
+	}) do
+		local code, out = mark2tex(arguments)
+		assert(code == 2, arguments .. ": expected exit code 2, got " .. tostring(code) .. "\n" .. out)
 	end
 end)
+
+-- Options --------------------------------------------------------------------
+
+local function from_hex(text)
+	return (text:gsub("%x%x", function(byte) return string.char(tonumber(byte, 16)) end))
+end
+
+-- 2x2 PNG images, red and green.
+local RED = from_hex("89504e470d0a1a0a0000000d4948445200000002000000020802000000fdd49a730000001049444154"
+	.. "789c63f8cfc000440c100a001fee03fd8b5f14d40000000049454e44ae426082")
+local GREEN = from_hex("89504e470d0a1a0a0000000d4948445200000002000000020802000000fdd49a730000000f494441"
+	.. "54789c6360f8cf0042100a001bf203fd6d54b8c70000000049454e44ae426082")
+
+local LECTURE = [[
+# Measurement
+
+## Calibration
+
+Public measurement.
+
+\includegraphics[width=8mm]{images/sample.png}
+
+::: script
+
+ScriptVariant
+
+:::
+
+::: slides
+
+SlidesVariant
+
+:::
+
+::: student
+
+StudentVariant
+
+:::
+
+::: instructor
+
+InstructorOnly
+
+:::
+
+::: notes
+PresenterOnly
+:::
+
+Response to the calibration.
+]]
+
+local BIBLIOGRAPHY = [[
+@article{turing1950,
+  author = {Turing, Alan M.},
+  title = {Computing Machinery and Intelligence},
+  journal = {Mind},
+  year = {1950},
+}
+]]
+
+local function pdf_info(path)
+	local _, output = sh("pdfinfo " .. quote(path))
+	return output
+end
+
+local function image_count(path)
+	local _, output = sh("pdfimages -list " .. quote(path) .. " | tail -n +3 | wc -l")
+	return tonumber(output:match("%d+"))
+end
+
+-- Sources live in a directory with a space, as do the inputs below.
+local lecture_dir = work .. "/source files"
+assert(lfs.mkdir(lecture_dir) and lfs.mkdir(lecture_dir .. "/images"))
+local lecture = lecture_dir .. "/lecture.md"
+write(lecture, LECTURE)
+write(lecture_dir .. "/images/sample.png", RED)
+
+local function lecture_build(arguments)
+	return mark2tex(quote(lecture) .. " --language english " .. arguments)
+end
+
+test("applies the built-in layout options", function()
+	local code, out = lecture_build("--format handout --paper letter --writing-margin --toc --numbered --font-size 12")
+	assert(code == 0, out)
+	local output = lecture_dir .. "/lecture-handout.pdf"
+	assert(pdf_info(output):find("letter", 1, true), pdf_info(output))
+	local text = pdf_text(output)
+	assert(text:find("Contents", 1, true) and text:find("1 Measurement", 1, true), text)
+	assert(image_count(output) == 1, "the source-relative image is missing")
+	code, out = lecture_build("--no-footer -o " .. quote(work .. "/plain.pdf"))
+	assert(code == 0, out)
+	assert(not pdf_text(work .. "/plain.pdf"):find("\n1\n", 1, true), "page number shown despite --no-footer")
+end)
+
+test("builds slide variants with their own file names", function()
+	local code, out = lecture_build("--format slides --instructor --speaker-notes --title Slides")
+	assert(code == 0, out)
+	local output = lecture_dir .. "/lecture-slides-dozent-speaker-notes.pdf"
+	local text = pdf_text(output)
+	assert(text:find("InstructorOnly", 1, true) and text:find("PresenterOnly", 1, true), text)
+	assert(text:find("SlidesVariant", 1, true) and not text:find("StudentVariant", 1, true), text)
+	code, out = lecture_build("--format slides --h1 hide --slide-level 2")
+	assert(code == 0, out)
+	text = pdf_text(lecture_dir .. "/lecture-slides.pdf")
+	assert(text:find("StudentVariant", 1, true) and not text:find("InstructorOnly", 1, true), text)
+	assert(not text:find("Measurement", 1, true), "--h1 hide kept the H1:\n" .. text)
+end)
+
+local library = work .. "/library files"
+assert(lfs.mkdir(library))
+local bib = library .. "/refs.bib"
+write(bib, BIBLIOGRAPHY)
+write(lecture_dir .. "/cited.md", "# Sources\n\nAs @turing1950 asked [@turing1950, p. 433].\n")
+write(lecture_dir .. "/plain.md", "# Plain\n\nNo citation here.\n")
+
+local function cited_build(file, arguments, environment)
+	local prefix = environment and ("MARK2TEX_BIBLIOGRAPHY=" .. quote(environment) .. " ") or ""
+	return sh(env .. prefix .. "texlua " .. quote(cli) .. " " .. quote(lecture_dir .. "/" .. file)
+		.. " --language english " .. arguments)
+end
+
+test("resolves citations from a bibliography", function()
+	local code, out = cited_build("cited.md", "--bibliography " .. quote(bib) .. " --citation-style authoryear")
+	assert(code == 0, out)
+	local text = pdf_text(lecture_dir .. "/cited.pdf")
+	assert(text:find("Turing 1950", 1, true) and text:find("References", 1, true)
+		and text:find("Computing Machinery", 1, true), text)
+	code, out = cited_build("cited.md", "--format slides", bib)
+	assert(code == 0, out)
+	text = pdf_text(lecture_dir .. "/cited-slides.pdf")
+	assert(text:find("[1]", 1, true) and text:find("Computing Machinery", 1, true), text)
+end)
+
+test("prints no bibliography without citations", function()
+	for _, format in ipairs({ "text", "slides" }) do
+		local code, out = cited_build("plain.md", "--format " .. format, bib)
+		assert(code == 0, out)
+		local output = lecture_dir .. (format == "text" and "/plain.pdf" or "/plain-slides.pdf")
+		assert(not pdf_text(output):find("References", 1, true), format .. " printed an empty bibliography")
+	end
+	local code, out = cited_build("cited.md", "--no-bibliography -o " .. quote(work .. "/unresolved.pdf"), bib)
+	assert(code == 0, out)
+	assert(not pdf_text(work .. "/unresolved.pdf"):find("Computing Machinery", 1, true))
+end)
+
+test("rebuilds after the bibliography changes", function()
+	write(bib, BIBLIOGRAPHY:gsub("Computing Machinery", "Thinking Machinery"))
+	local code, out = cited_build("cited.md", "--bibliography " .. quote(bib))
+	assert(code == 0, out)
+	assert(pdf_text(lecture_dir .. "/cited.pdf"):find("Thinking Machinery", 1, true))
+	write(bib, BIBLIOGRAPHY)
+end)
+
+local layout_dir = work .. "/custom layout"
+assert(lfs.mkdir(layout_dir))
+local layout = layout_dir .. "/layout.tex"
+local LAYOUT = [[
+\documentclass[aspectratio=169]{beamer}
+\input{mark2tex-template.tex}
+\input{header.tex}
+\usepackage{mark2tex}
+\MarkTwoTeXBibliographySetup
+\MarkTwoTeXHideDozent
+\ifMarkTwoTeXSpeakerNotes
+  \setbeameroption{show notes on second screen=right}
+\fi
+\begin{document}
+\begin{frame}{\CustomHeader}
+  \MarkTwoTeXTitle\par
+  Format \MarkTwoTeXFormat, level \MarkTwoTeXSlideLevel
+  \ifMarkTwoTeXHasTitleImage
+    \includegraphics[width=8mm]{\MarkTwoTeXTitleImage}
+  \fi
+\end{frame}
+\MarkTwoTeXContent
+\ifMarkTwoTeXHasBibliography
+  \begin{frame}{Sources}\printbibliography\end{frame}
+\fi
+\end{document}
+]]
+write(layout, LAYOUT)
+write(layout_dir .. "/header.tex", "\\newcommand{\\CustomHeader}{Custom layout}\n")
+local cover = work .. "/cover picture.png"
+write(cover, RED)
+local custom_pdf = work .. "/custom.pdf"
+local custom = "--format slides --template " .. quote(layout) .. " --title 'Built & supplied' --title-image "
+	.. quote(cover) .. " -o " .. quote(custom_pdf)
+
+test("fills a custom template", function()
+	local code, out = lecture_build(custom)
+	assert(code == 0, out)
+	local text = pdf_text(custom_pdf)
+	assert(text:find("Custom layout", 1, true) and text:find("Built & supplied", 1, true), text)
+	assert(text:find("Format slides, level 2", 1, true), text)
+	assert(not text:find("InstructorOnly", 1, true), text)
+	assert(image_count(custom_pdf) == 2, "title image or source image missing")
+	code, out = lecture_build(custom .. " --instructor --speaker-notes")
+	assert(code == 0, out)
+	text = pdf_text(custom_pdf)
+	assert(text:find("InstructorOnly", 1, true) and text:find("PresenterOnly", 1, true), text)
+end)
+
+test("switches an output between a custom and the built-in layout", function()
+	local code, out = lecture_build("--format slides -o " .. quote(custom_pdf))
+	assert(code == 0, out)
+	assert(not pdf_text(custom_pdf):find("Custom layout", 1, true), "custom layout still in use")
+	local file = assert(io.open(layout, "rb"))
+	local content = file:read("a")
+	file:close()
+	assert(content == LAYOUT, "the template was overwritten")
+	code, out = lecture_build(custom)
+	assert(code == 0, out)
+	assert(pdf_text(custom_pdf):find("Custom layout", 1, true))
+end)
+
+test("copies the LaTeX log with --log-file", function()
+	local log = work .. "/build output.log"
+	local code, out = lecture_build("--log-file " .. quote(log))
+	assert(code == 0, out)
+	local file = assert(io.open(log, "rb"))
+	local content = file:read("a")
+	file:close()
+	assert(content:find("^This is Lua"), content:sub(1, 200))
+end)
+
+test("watch follows the template, its inputs, the image and the bibliography", function()
+	local output = work .. "/watched.pdf"
+	write(lecture_dir .. "/watched.md", "# Watched\n\nAs @turing1950 said.\n")
+	local code, out = sh("(" .. env .. "exec texlua " .. quote(cli) .. " " .. quote(lecture_dir .. "/watched.md")
+		.. " --format slides --template " .. quote(layout) .. " --title-image " .. quote(cover)
+		.. " --bibliography " .. quote(bib) .. " -o " .. quote(output) .. " --watch) </dev/null >"
+		.. quote(work .. "/watch2.out") .. " 2>" .. quote(work .. "/watch2.err") .. " & echo $!")
+	assert(code == 0, out)
+	local pid = out:match("%d+")
+	local function shows(text)
+		return function() return pdf_text(output):find(text, 1, true) end
+	end
+	local function first_image()
+		local _, listing = sh("pdfimages -f 1 -l 1 -png " .. quote(output) .. " " .. quote(work .. "/frame")
+			.. " && md5 -q " .. quote(work .. "/frame-000.png") .. " 2>/dev/null || md5sum "
+			.. quote(work .. "/frame-000.png"))
+		return listing:match("%x+")
+	end
+	local ok, err = pcall(function()
+		assert(wait_for(shows("Custom layout"), 60), "first build missing")
+		write(layout_dir .. "/header.tex", "\\newcommand{\\CustomHeader}{Edited header}\n")
+		assert(wait_for(shows("Edited header"), 30), "template include change missed")
+		write(layout, LAYOUT:gsub("Format ", "Edited template, format "))
+		assert(wait_for(shows("Edited template"), 30), "template change missed")
+		write(bib, BIBLIOGRAPHY:gsub("Computing Machinery", "Watched Machinery"))
+		assert(wait_for(shows("Watched Machinery"), 30), "bibliography change missed")
+		local before = first_image()
+		write(cover, GREEN)
+		assert(wait_for(function() return first_image() ~= before end, 30), "title image change missed")
+	end)
+	sh("kill -TERM " .. pid)
+	if not ok then
+		local file = io.open(work .. "/watch2.err")
+		err = tostring(err) .. "\n" .. (file and file:read("a"):sub(-1500) or "")
+		if file then file:close() end
+	end
+	write(layout, LAYOUT)
+	write(layout_dir .. "/header.tex", "\\newcommand{\\CustomHeader}{Custom layout}\n")
+	write(bib, BIBLIOGRAPHY)
+	write(cover, RED)
+	assert(ok, err)
+	assert(wait_for(no_tex_processes, 3), "latexmk -pvc survived kill")
+end)
+
+-- Build directories ----------------------------------------------------------
 
 local builds = work .. "/cache/mark2tex/builds"
 

@@ -8,6 +8,7 @@ local record lfs
     dir: function(path: string): (function(): string)
     rmdir: function(path: string): boolean, string
     touch: function(path: string): boolean, string
+    link: function(target: string, link: string, symbolic: boolean): boolean, string
 end
 
 return lfs
