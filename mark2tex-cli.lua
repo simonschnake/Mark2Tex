@@ -502,11 +502,10 @@ end
 
 
 
+
 local MARKER = "mark2tex-build"
 local LOCK = "mark2tex-lock"
 local MAX_AGE = 30 * 24 * 60 * 60
-
-local LOCK_GRACE = 10
 
 local function builds_directory()
    local base = os.getenv("XDG_CACHE_HOME")
@@ -554,29 +553,35 @@ local function lock_holder(build)
    local lock = build .. "/" .. LOCK
    if not is_directory(lock) then return nil end
    local pid_file = lock .. "/pid"
-   if not is_file(pid_file) then
-      local created = lfs.attributes(lock, "modification")
-      if created and os.time() - created < LOCK_GRACE then return "unknown" end
-      return nil
-   end
+
+   if not is_file(pid_file) then return nil end
    local pid = read_file(pid_file):gsub("%s+$", "")
    if is_alive(pid) then return pid end
    return nil
 end
 
+
+
+
+
 local function acquire_lock(build, output)
    local lock = build .. "/" .. LOCK
+   local pid = own_pid()
+   local staging = ("%s.%s"):format(lock, pid)
+   pcall(remove_tree, staging)
+   local ok, err = lfs.mkdir(staging)
+   if not ok then error(err, 0) end
+   write_file(staging .. "/pid", pid .. "\n")
    for _ = 1, 2 do
-      if lfs.mkdir(lock) then
-         write_file(lock .. "/pid", own_pid() .. "\n")
-         return
-      end
+      if os.rename(staging, lock) then return end
       local holder = lock_holder(build)
       if holder then
+         pcall(remove_tree, staging)
          fail(("another mark2tex process (PID %s) is building %s"):format(holder, output))
       end
       remove_tree(lock)
    end
+   pcall(remove_tree, staging)
    fail("could not lock the build directory " .. build)
 end
 

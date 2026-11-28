@@ -140,23 +140,18 @@ uninstall-cli:
 		rm "$(BINDIR)/mark2tex"; echo "Removed $(BINDIR)/mark2tex"; \
 	else echo "$(BINDIR)/mark2tex is not a link to this checkout; left alone."; fi
 
-# Install the TeX Live archive into a TEXMFHOME under dist/ and build a
-# document with the installed CLI, outside this checkout's search paths.
+# Install the TeX Live archive into a TEXMFHOME under dist/ and run the CLI
+# tests against the installed command, outside this checkout's search paths.
 CLI_DIST_CHECK_DIR := $(abspath $(DIST_DIR)/cli-dist-check)
 cli-dist-check: $(DIST_ARCHIVE)
 	@set -e; \
 	check="$(CLI_DIST_CHECK_DIR)"; \
-	mkdir -p "$$check/bin" "$$check/doc"; \
+	mkdir -p "$$check/bin"; \
 	xz -dc "$(DIST_ARCHIVE)" | tar -C "$$check" -xf -; \
 	ln -sf "$$check/texmf-dist/scripts/mark2tex/mark2tex-cli.lua" "$$check/bin/mark2tex"; \
-	printf '# Installed\n\nFrom the archive.\n' > "$$check/doc/check.md"; \
-	rm -f "$$check/doc/check-slides.pdf"; \
-	cd "$$check/doc"; \
-	export TEXMFHOME="$$check/texmf-dist" XDG_CACHE_HOME="$$check/cache" TEXINPUTS= LUAINPUTS=; \
+	export TEXMFHOME="$$check/texmf-dist" TEXINPUTS= LUAINPUTS=; \
 	"$$check/bin/mark2tex" --version; \
-	"$$check/bin/mark2tex" check.md --format slides --title Installed; \
-	pdftotext check-slides.pdf - | grep -q "From the archive"; \
-	echo "The installed CLI built $$check/doc/check-slides.pdf"
+	$(TEXLUA) "$(CURDIR)/tests/cli_texlua.lua" "$$check/bin/mark2tex"
 
 cli-integration:
 	@set -e; \

@@ -1,10 +1,12 @@
 -- End-to-end tests for the texlua CLI (mark2tex-cli.lua).
 --
---   texlua tests/cli_texlua.lua
+--   texlua tests/cli_texlua.lua [COMMAND]
 --
--- Needs latexmk, LuaLaTeX and pdftotext, and a POSIX shell for the process
--- checks. Every test works in a fresh temporary directory with its own build
--- cache, so the user's cache is never touched.
+-- COMMAND is the CLI to test, such as an installed mark2tex; by default the
+-- checkout's mark2tex-cli.lua. Needs latexmk, LuaLaTeX and Poppler
+-- (pdftotext, pdfinfo, pdfimages), and a POSIX shell for the process checks.
+-- Every test works in a fresh temporary directory with its own build cache,
+-- so the user's cache is never touched.
 
 local root = arg[0]:match("^(.*)/tests/[^/]+$")
 if not root or root == "." then
@@ -12,7 +14,11 @@ if not root or root == "." then
 elseif root:sub(1, 1) ~= "/" then
 	root = lfs.currentdir() .. "/" .. root
 end
-local cli = root .. "/mark2tex-cli.lua"
+local cli = arg[1] or root .. "/mark2tex-cli.lua"
+if cli:sub(1, 1) ~= "/" then cli = lfs.currentdir() .. "/" .. cli end
+
+-- A personal default bibliography must not change what the tests see.
+os.setenv("MARK2TEX_BIBLIOGRAPHY", nil)
 
 local function quote(value)
 	return "'" .. value:gsub("'", "'\\''") .. "'"
@@ -47,7 +53,7 @@ work = output:gsub("%s+$", "")
 local env = "cd " .. quote(work) .. " && XDG_CACHE_HOME=" .. quote(work .. "/cache") .. " "
 
 local function mark2tex(arguments)
-	return sh(env .. "texlua " .. quote(cli) .. " " .. arguments)
+	return sh(env .. quote(cli) .. " " .. arguments)
 end
 
 -- Poll until check() is true; latexmk -pvc looks for changes every 2 s.
@@ -147,18 +153,31 @@ local RED = from_hex("89504e470d0a1a0a0000000d4948445200000002000000020802000000
 local GREEN = from_hex("89504e470d0a1a0a0000000d4948445200000002000000020802000000fdd49a730000000f494441"
 	.. "54789c6360f8cf0042100a001bf203fd6d54b8c70000000049454e44ae426082")
 
+-- The lecture document of tests/cli_integration.py: variants for every
+-- audience and format, a footnote, a slide break, an image beside the source
+-- and a raw TeX learning block.
 local LECTURE = [[
 # Measurement
 
 ## Calibration
 
-Public measurement.
+Public measurement. See [reference](https://example.org).[^instrument]
 
 \includegraphics[width=8mm]{images/sample.png}
+
+. . .
+
+Updated reading.
 
 ::: script
 
 ScriptVariant
+
+:::: instructor
+
+InstructorScriptVariant
+
+::::
 
 :::
 
@@ -184,7 +203,17 @@ InstructorOnly
 PresenterOnly
 :::
 
+::: slides
+## Continuation
+:::
+
 Response to the calibration.
+
+[^instrument]: Instrument reference.
+
+\begin{Lernblock}{Worked Example}
+Manual example.
+\end{Lernblock}
 ]]
 
 local BIBLIOGRAPHY = [[
@@ -201,8 +230,9 @@ local function pdf_info(path)
 	return output
 end
 
+-- Distinct images: beamer repeats an image on every overlay page.
 local function image_count(path)
-	local _, output = sh("pdfimages -list " .. quote(path) .. " | tail -n +3 | wc -l")
+	local _, output = sh("pdfimages -list " .. quote(path) .. " | tail -n +3 | awk '{print $11}' | sort -u | wc -l")
 	return tonumber(output:match("%d+"))
 end
 
@@ -225,9 +255,54 @@ test("applies the built-in layout options", function()
 	local text = pdf_text(output)
 	assert(text:find("Contents", 1, true) and text:find("1 Measurement", 1, true), text)
 	assert(image_count(output) == 1, "the source-relative image is missing")
+	-- The footnote mark is a line "1" too; the page number adds one more.
+	local function ones(path)
+		local count = 0
+		for line in (pdf_text(path) .. "\n"):gmatch("([^\n]*)\n") do
+			if line == "1" then count = count + 1 end
+		end
+		return count
+	end
+	code, out = lecture_build("-o " .. quote(work .. "/footer.pdf"))
+	assert(code == 0, out)
 	code, out = lecture_build("--no-footer -o " .. quote(work .. "/plain.pdf"))
 	assert(code == 0, out)
-	assert(not pdf_text(work .. "/plain.pdf"):find("\n1\n", 1, true), "page number shown despite --no-footer")
+	assert(ones(work .. "/plain.pdf") == ones(work .. "/footer.pdf") - 1, "page number shown despite --no-footer")
+end)
+
+test("builds every format and audience variant", function()
+	for _, case in ipairs({
+		{ "", "" },
+		{ "-handout", "--format handout --paper letter --writing-margin --toc" },
+		{ "-handout-dozent", "--format handout --instructor" },
+		{ "-slides", "--format slides --h1 hide" },
+		{ "-slides-dozent", "--format slides --dozent" },
+		{ "-slides-speaker-notes", "--format slides --speaker-notes" },
+	}) do
+		local suffix = case[1]
+		local code, out = lecture_build("--title 'Calibration & results' " .. case[2])
+		assert(code == 0, suffix .. ":\n" .. out)
+		local output = lecture_dir .. "/lecture" .. suffix .. ".pdf"
+		local text = pdf_text(output)
+		local function has(phrase) return text:find(phrase, 1, true) ~= nil end
+		local function check(condition, what) assert(condition, ("%s: %s\n%s"):format(suffix, what, text)) end
+		local slides = suffix:find("^%-slides") ~= nil
+		local instructor = suffix:find("%-dozent$") ~= nil
+		check(has("Calibration & results") and has("Worked Example"), "title or learning block missing")
+		check(has("Instrument reference"), "footnote missing")
+		local without_nested = (text:gsub("InstructorScriptVariant", ""))
+		check((without_nested:find("ScriptVariant", 1, true) ~= nil) == not slides, "script variant")
+		check(has("InstructorScriptVariant") == (instructor and not slides), "nested instructor variant")
+		check(has("SlidesVariant") == slides, "slides variant")
+		check(has("StudentVariant") == not instructor, "student variant")
+		if suffix == "-slides" then check(not has("Measurement"), "--h1 hide kept the H1") end
+		if slides then
+			check(has("Continuation"), "continuation slide missing")
+			check(has("InstructorOnly") == instructor, "instructor block")
+			check(has("PresenterOnly") == (suffix == "-slides-speaker-notes"), "presenter notes")
+		end
+		check(image_count(output) >= 1, "image missing")
+	end
 end)
 
 test("builds slide variants with their own file names", function()
@@ -244,6 +319,76 @@ test("builds slide variants with their own file names", function()
 	assert(not text:find("Measurement", 1, true), "--h1 hide kept the H1:\n" .. text)
 end)
 
+test("rebuilds after an image beside the source changes", function()
+	local output = work .. "/image.pdf"
+	local function first_image()
+		local _, listing = sh("cd " .. quote(work) .. " && pdfimages -png " .. quote(output) .. " image-check"
+			.. " && (md5 -q image-check-000.png 2>/dev/null || md5sum image-check-000.png)")
+		return listing:match("%x+")
+	end
+	local code, out = lecture_build("-o " .. quote(output))
+	assert(code == 0, out)
+	local before = first_image()
+	code, out = lecture_build("-o " .. quote(output) .. " --verbose")
+	assert(code == 0 and not out:find("Run number", 1, true), "unchanged build ran LuaLaTeX:\n" .. out)
+	write(lecture_dir .. "/images/sample.png", GREEN)
+	code, out = lecture_build("-o " .. quote(output))
+	write(lecture_dir .. "/images/sample.png", RED)
+	assert(code == 0, out)
+	assert(first_image() ~= before, "the PDF still shows the old image")
+end)
+
+test("writes --log-file when LaTeX fails", function()
+	local broken = lecture_dir .. "/broken.md"
+	local log = work .. "/failure.log"
+	write(broken, LECTURE .. "\n\\UnknownCalibrationCommand\n")
+	local code, out = mark2tex(quote(broken) .. " --log-file " .. quote(log))
+	assert(code == 1, out)
+	assert(out:find("Build files:", 1, true), out)
+	local file = assert(io.open(log, "rb"))
+	local content = file:read("a")
+	file:close()
+	assert(content:find("UnknownCalibrationCommand", 1, true), "the log misses the error")
+end)
+
+local COMMONMARK = [[
+CommonMark for C#
+=================
+
+Use the [reference link][docs] and the linked inline image
+[![sample](images/sample.png){width=2em}][image].
+
+First line\
+Second line.
+
+- First item
+
+- Second item
+
+* * *
+
+# C#
+
+[docs]: https://example.org/docs
+[image]: https://example.org/image
+]]
+
+test("renders a CommonMark document with links and a linked image", function()
+	local commonmark = lecture_dir .. "/commonmark.md"
+	write(commonmark, COMMONMARK)
+	local code, out = mark2tex(quote(commonmark) .. " --language english")
+	assert(code == 0, out)
+	local output = lecture_dir .. "/commonmark.pdf"
+	local text = pdf_text(output)
+	for _, phrase in ipairs({ "CommonMark for C#", "reference link", "First line\nSecond line.", "First item", "Second item" }) do
+		assert(text:find(phrase, 1, true), phrase .. " missing:\n" .. text)
+	end
+	assert(("\n" .. text .. "\n"):find("\nC#\n", 1, true), "the C# heading is missing:\n" .. text)
+	assert(image_count(output) == 1, "linked image missing")
+	local _, links = sh("pdfinfo -url " .. quote(output))
+	assert(links:find("https://example.org/docs", 1, true) and links:find("https://example.org/image", 1, true), links)
+end)
+
 local library = work .. "/library files"
 assert(lfs.mkdir(library))
 local bib = library .. "/refs.bib"
@@ -253,7 +398,7 @@ write(lecture_dir .. "/plain.md", "# Plain\n\nNo citation here.\n")
 
 local function cited_build(file, arguments, environment)
 	local prefix = environment and ("MARK2TEX_BIBLIOGRAPHY=" .. quote(environment) .. " ") or ""
-	return sh(env .. prefix .. "texlua " .. quote(cli) .. " " .. quote(lecture_dir .. "/" .. file)
+	return sh(env .. prefix .. quote(cli) .. " " .. quote(lecture_dir .. "/" .. file)
 		.. " --language english " .. arguments)
 end
 
@@ -302,6 +447,7 @@ local LAYOUT = [[
 \ifMarkTwoTeXSpeakerNotes
   \setbeameroption{show notes on second screen=right}
 \fi
+\NewDocumentEnvironment{Lernblock}{s m +b}{\begin{frame}{#2}#3\end{frame}}{}
 \begin{document}
 \begin{frame}{\CustomHeader}
   \MarkTwoTeXTitle\par
@@ -364,7 +510,7 @@ end)
 test("watch follows the template, its inputs, the image and the bibliography", function()
 	local output = work .. "/watched.pdf"
 	write(lecture_dir .. "/watched.md", "# Watched\n\nAs @turing1950 said.\n")
-	local code, out = sh("(" .. env .. "exec texlua " .. quote(cli) .. " " .. quote(lecture_dir .. "/watched.md")
+	local code, out = sh("(" .. env .. "exec " .. quote(cli) .. " " .. quote(lecture_dir .. "/watched.md")
 		.. " --format slides --template " .. quote(layout) .. " --title-image " .. quote(cover)
 		.. " --bibliography " .. quote(bib) .. " -o " .. quote(output) .. " --watch) </dev/null >"
 		.. quote(work .. "/watch2.out") .. " 2>" .. quote(work .. "/watch2.err") .. " & echo $!")
@@ -445,6 +591,11 @@ test("takes over the lock of a dead process", function()
 	local code, out = mark2tex("notes.md")
 	assert(code == 0, out)
 	assert(not exists(lock), "lock left behind after a build")
+	-- A removal cut short leaves the directory without its PID file.
+	assert(lfs.mkdir(lock))
+	code, out = mark2tex("notes.md")
+	assert(code == 0, out)
+	assert(not exists(lock), "lock left behind after a build")
 end)
 
 test("removes build directories whose source is gone", function()
@@ -504,11 +655,60 @@ test("--clean-all removes every unused build directory", function()
 	assert(#build_dirs() == 0, "build directories left: " .. table.concat(build_dirs(), ", "))
 end)
 
+test("rebuilds after Mark2TeX itself changes", function()
+	-- A copy of the checkout, so the test never edits the real files.
+	local checkout = work .. "/checkout"
+	assert(lfs.mkdir(checkout) and lfs.mkdir(checkout .. "/templates"))
+	local code, out = sh("cp -p " .. quote(root .. "/mark2tex-cli.lua") .. " " .. quote(root .. "/mark2tex.lua")
+		.. " " .. quote(root .. "/mark2tex.sty") .. " " .. quote(checkout) .. " && cp "
+		.. quote(root) .. "/templates/*.tex " .. quote(checkout .. "/templates"))
+	assert(code == 0, out)
+	write(source, "# Notes\n\nUpdated tool.\n")
+	local function build()
+		return sh(env .. quote(checkout .. "/mark2tex-cli.lua") .. " notes.md -o copy.pdf --verbose")
+	end
+	code, out = build()
+	assert(code == 0, out)
+	code, out = build()
+	assert(code == 0 and not out:find("Run number", 1, true), "unchanged build ran LuaLaTeX:\n" .. out)
+	for _, file in ipairs({ "/mark2tex.lua", "/templates/mark2tex-common.tex" }) do
+		local handle = assert(io.open(checkout .. file, "ab"))
+		handle:write(file:find("%.lua$") and "\n-- changed\n" or "\n% changed\n")
+		handle:close()
+		code, out = build()
+		assert(code == 0, out)
+		assert(out:find("Run number", 1, true), "no rebuild after changing " .. file .. ":\n" .. out)
+	end
+end)
+
+test("watch recovers when started on a broken source", function()
+	local output = work .. "/recovered.pdf"
+	write(source, "# Notes\n\n$\\undefinedmacro$\n")
+	local code, out = sh("(" .. env .. "exec " .. quote(cli) .. " notes.md -o recovered.pdf --watch) </dev/null >"
+		.. quote(work .. "/watch3.out") .. " 2>" .. quote(work .. "/watch3.err") .. " & echo $!")
+	assert(code == 0, out)
+	local pid = out:match("%d+")
+	local ok, err = pcall(function()
+		assert(wait_for(function()
+			local file = io.open(work .. "/watch3.err")
+			local text = file and file:read("a") or ""
+			if file then file:close() end
+			return text:find("waiting for changes", 1, true)
+		end, 60), "the first, failing pass was not reported")
+		assert(not exists(output), "a PDF appeared for a broken source")
+		write(source, "# Notes\n\nRecovered.\n")
+		assert(wait_for(function() return pdf_text(output):find("Recovered", 1, true) end, 30), "no PDF after the fix")
+	end)
+	sh("kill -TERM " .. pid)
+	assert(ok, err)
+	assert(wait_for(no_tex_processes, 3), "latexmk -pvc survived kill")
+end)
+
 test("Ctrl-C stops the whole build", function()
 	write(source, "# Notes\n\nInterrupted.\n")
 	os.remove(pdf)
 	-- set -m gives the job its own process group, like a foreground job in a terminal.
-	local code, out = sh("set -m; " .. env .. "texlua " .. quote(cli) .. " notes.md >/dev/null 2>&1 & pid=$!; "
+	local code, out = sh("set -m; " .. env .. quote(cli) .. " notes.md >/dev/null 2>&1 & pid=$!; "
 		.. "for i in $(seq 40); do pgrep -f 'lualatex.*document.tex' >/dev/null && break; sleep 0.25; done; "
 		.. "kill -INT -$pid; wait $pid; echo status=$?")
 	assert(code == 0, out)
@@ -519,7 +719,7 @@ end)
 test("watch rebuilds on changes and survives errors", function()
 	write(source, "# Notes\n\nWatch one.\n")
 	-- Redirect the whole background job, or it keeps this pipe open.
-	local code, out = sh("(" .. env .. "exec texlua " .. quote(cli) .. " notes.md --watch) </dev/null >"
+	local code, out = sh("(" .. env .. "exec " .. quote(cli) .. " notes.md --watch) </dev/null >"
 		.. quote(work .. "/watch.out") .. " 2>" .. quote(work .. "/watch.err") .. " & echo $!")
 	assert(code == 0, out)
 	local pid = out:match("%d+")
@@ -544,6 +744,13 @@ test("watch rebuilds on changes and survives errors", function()
 		assert(wait_for(function() return pdf_text(pdf):find("Watch three", 1, true) end, 30), "no rebuild after the fix")
 	end)
 	sh("kill -TERM " .. pid)
+	if not ok then
+		for _, name in ipairs({ "/watch.out", "/watch.err" }) do
+			local file = io.open(work .. name)
+			err = tostring(err) .. "\n--- " .. name .. "\n" .. (file and file:read("a"):sub(-1500) or "")
+			if file then file:close() end
+		end
+	end
 	assert(ok, err)
 	assert(wait_for(no_tex_processes, 3), "latexmk -pvc survived kill")
 end)

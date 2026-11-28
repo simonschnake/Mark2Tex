@@ -498,14 +498,13 @@ end
 -- One directory per output PDF, so changing the title or another option only
 -- rewrites document.tex and latexmk rebuilds in place. Each directory holds
 --   mark2tex-build  the source and output paths; its mtime marks the last use
---   mark2tex-lock/  while a build or watch runs, with the owner's PID inside
+--   mark2tex-lock/  while a build or watch runs, with the owner's PID inside;
+--                   it appears by rename, so it never lacks the PID file
 -- Directories without the marker are never touched.
 
 local MARKER = "mark2tex-build"
 local LOCK = "mark2tex-lock"
 local MAX_AGE = 30 * 24 * 60 * 60
--- A lock without a PID file is being created right now, unless it is older.
-local LOCK_GRACE = 10
 
 local function builds_directory(): string
 	local base = os.getenv("XDG_CACHE_HOME")
@@ -553,29 +552,35 @@ local function lock_holder(build: string): string
 	local lock = build .. "/" .. LOCK
 	if not is_directory(lock) then return nil end
 	local pid_file = lock .. "/pid"
-	if not is_file(pid_file) then
-		local created = lfs.attributes(lock, "modification") as integer
-		if created and os.time() - created < LOCK_GRACE then return "unknown" end
-		return nil
-	end
+	-- Only an interrupted removal leaves a lock without its PID file.
+	if not is_file(pid_file) then return nil end
 	local pid = read_file(pid_file):gsub("%s+$", "")
 	if is_alive(pid) then return pid end
 	return nil
 end
 
+-- The lock is prepared under a private name with its PID file and renamed
+-- into place. Renaming a directory onto one that holds a file fails, so of
+-- two processes only one gets the lock, and a kill at any point leaves either
+-- no lock or a complete one.
 local function acquire_lock(build: string, output: string)
 	local lock = build .. "/" .. LOCK
+	local pid = own_pid()
+	local staging = ("%s.%s"):format(lock, pid)
+	pcall(remove_tree, staging)
+	local ok, err = lfs.mkdir(staging)
+	if not ok then error(err, 0) end
+	write_file(staging .. "/pid", pid .. "\n")
 	for _ = 1, 2 do
-		if lfs.mkdir(lock) then
-			write_file(lock .. "/pid", own_pid() .. "\n")
-			return
-		end
+		if os.rename(staging, lock) then return end
 		local holder = lock_holder(build)
 		if holder then
+			pcall(remove_tree, staging)
 			fail(("another mark2tex process (PID %s) is building %s"):format(holder, output))
 		end
 		remove_tree(lock)
 	end
+	pcall(remove_tree, staging)
 	fail("could not lock the build directory " .. build)
 end
 
