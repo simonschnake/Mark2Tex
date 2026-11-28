@@ -45,6 +45,10 @@ jobs:
         if: github.event_name != 'schedule'
         run: make -j2 latex-smoke latex-lecture LUA=texlua
 
+      - name: Test the texlua CLI
+        if: github.event_name != 'schedule'
+        run: make cli-texlua
+
       - name: Test the installed Python wheel
         if: github.event_name != 'schedule'
         run: make cli-integration PYTHON=/usr/bin/python3

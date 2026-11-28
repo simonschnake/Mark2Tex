@@ -1,0 +1,270 @@
+-- End-to-end tests for the texlua CLI (mark2tex-cli.lua).
+--
+--   texlua tests/cli_texlua.lua
+--
+-- Needs latexmk, LuaLaTeX and pdftotext, and a POSIX shell for the process
+-- checks. Every test works in a fresh temporary directory with its own build
+-- cache, so the user's cache is never touched.
+
+local root = arg[0]:match("^(.*)/tests/[^/]+$")
+if not root or root == "." then
+	root = lfs.currentdir()
+elseif root:sub(1, 1) ~= "/" then
+	root = lfs.currentdir() .. "/" .. root
+end
+local cli = root .. "/mark2tex-cli.lua"
+
+local function quote(value)
+	return "'" .. value:gsub("'", "'\\''") .. "'"
+end
+
+local function sh(script)
+	local pipe = assert(io.popen("sh -c " .. quote(script) .. " 2>&1"))
+	local output = pipe:read("a")
+	local _, _, status = pipe:close()
+	return status, output
+end
+
+local function write(path, content)
+	local file = assert(io.open(path, "wb"))
+	file:write(content)
+	file:close()
+end
+
+local function pdf_text(path)
+	local _, output = sh("pdftotext " .. quote(path) .. " - 2>/dev/null")
+	return output
+end
+
+local function exists(path)
+	return lfs.attributes(path, "mode") ~= nil
+end
+
+local work = os.getenv("TMPDIR") or "/tmp"
+local status, output = sh("mktemp -d " .. quote(work:gsub("/$", "") .. "/mark2tex-cli-test.XXXXXX"))
+assert(status == 0, output)
+work = output:gsub("%s+$", "")
+local env = "cd " .. quote(work) .. " && XDG_CACHE_HOME=" .. quote(work .. "/cache") .. " "
+
+local function mark2tex(arguments)
+	return sh(env .. "texlua " .. quote(cli) .. " " .. arguments)
+end
+
+-- Poll until check() is true; latexmk -pvc looks for changes every 2 s.
+local function wait_for(check, seconds)
+	for _ = 1, seconds * 4 do
+		if check() then return true end
+		sh("sleep 0.25")
+	end
+	return false
+end
+
+local function no_tex_processes()
+	local found = sh("pgrep -f " .. quote("latexmk.*document.tex|lualatex.*document.tex") .. " >/dev/null")
+	return found ~= 0
+end
+
+local failures, count = 0, 0
+local function test(name, body)
+	count = count + 1
+	local ok, err = pcall(body)
+	if ok then
+		print("ok   " .. name)
+	else
+		failures = failures + 1
+		print("FAIL " .. name .. "\n     " .. tostring(err):gsub("\n", "\n     "))
+	end
+end
+
+local source = work .. "/notes.md"
+local pdf = work .. "/notes.pdf"
+
+test("builds a PDF beside the source", function()
+	write(source, "# Notes\n\nFirst version with $x^2$.\n")
+	local code, out = mark2tex("notes.md --title 'Notes & more'")
+	assert(code == 0, out)
+	assert(out:find(pdf, 1, true), "PDF path missing from output:\n" .. out)
+	local text = pdf_text(pdf)
+	assert(text:find("First version", 1, true), text)
+	assert(text:find("Notes & more", 1, true), "title missing:\n" .. text)
+end)
+
+test("reuses an up-to-date build", function()
+	local code, out = mark2tex("notes.md --title 'Notes & more' --verbose")
+	assert(code == 0, out)
+	assert(not out:find("Run number", 1, true), "LuaLaTeX ran again:\n" .. out)
+end)
+
+test("rebuilds after the source changes", function()
+	write(source, "# Notes\n\nSecond version.\n")
+	local code, out = mark2tex("notes.md --title 'Notes & more'")
+	assert(code == 0, out)
+	assert(pdf_text(pdf):find("Second version", 1, true))
+end)
+
+test("builds slides into their own file", function()
+	local code, out = mark2tex("notes.md --format slides --instructor")
+	assert(code == 0, out)
+	assert(pdf_text(work .. "/notes-slides-dozent.pdf"):find("Second version", 1, true))
+end)
+
+test("keeps the previous PDF when LaTeX fails", function()
+	local before = pdf_text(pdf)
+	write(source, "# Notes\n\n$\\undefinedmacro$\n")
+	local code, out = mark2tex("notes.md --title 'Notes & more'")
+	assert(code == 1, "expected exit code 1, got " .. tostring(code))
+	assert(out:find(":4: Undefined control seq", 1, true), "error with line number missing:\n" .. out)
+	assert(pdf_text(pdf) == before, "PDF changed after a failed build")
+end)
+
+test("rejects invalid arguments", function()
+	for _, arguments in ipairs({ "", "notes.txt", "notes.md --format poster", "missing.md", "notes.md -o notes.md" }) do
+		local code = mark2tex(arguments)
+		assert(code == 2, arguments .. ": expected exit code 2, got " .. tostring(code))
+	end
+end)
+
+local builds = work .. "/cache/mark2tex/builds"
+
+local function build_dirs()
+	local found = {}
+	for name in lfs.dir(builds) do
+		if name:match("^%x+$") then found[#found + 1] = builds .. "/" .. name end
+	end
+	table.sort(found)
+	return found
+end
+
+-- The build directory whose marker names this output PDF.
+local function build_dir_for(output)
+	for _, path in ipairs(build_dirs()) do
+		local file = io.open(path .. "/mark2tex-build")
+		local marker = file and file:read("a") or ""
+		if file then file:close() end
+		if marker:find(output, 1, true) then return path end
+	end
+end
+
+test("keeps one build directory per output PDF", function()
+	write(source, "# Notes\n\nKeyed by output.\n")
+	assert(mark2tex("notes.md --title A") == 0)
+	local before = #build_dirs()
+	local code, out = mark2tex("notes.md --title B --verbose")
+	assert(code == 0, out)
+	assert(#build_dirs() == before, "a title change created another build directory")
+	assert(pdf_text(pdf):find("B", 1, true))
+end)
+
+test("takes over the lock of a dead process", function()
+	local lock = build_dir_for(pdf) .. "/mark2tex-lock"
+	assert(lfs.mkdir(lock))
+	write(lock .. "/pid", "999999\n")
+	local code, out = mark2tex("notes.md")
+	assert(code == 0, out)
+	assert(not exists(lock), "lock left behind after a build")
+end)
+
+test("removes build directories whose source is gone", function()
+	write(work .. "/gone.md", "# Gone\n")
+	assert(mark2tex("gone.md") == 0)
+	local gone = assert(build_dir_for(work .. "/gone.pdf"))
+	os.remove(work .. "/gone.md")
+	assert(mark2tex("notes.md") == 0)
+	assert(not exists(gone), "build directory of a deleted source survived")
+end)
+
+test("removes build directories unused for 30 days", function()
+	write(work .. "/old.md", "# Old\n")
+	assert(mark2tex("old.md") == 0)
+	local old = assert(build_dir_for(work .. "/old.pdf"))
+	assert(sh("touch -t 202001010000 " .. quote(old .. "/mark2tex-build")) == 0)
+	assert(mark2tex("notes.md") == 0)
+	assert(not exists(old), "old build directory survived")
+end)
+
+test("keeps build directories locked by a running process", function()
+	write(work .. "/busy.md", "# Busy\n")
+	assert(mark2tex("busy.md") == 0)
+	local busy = assert(build_dir_for(work .. "/busy.pdf"))
+	os.remove(work .. "/busy.md")
+	local _, pid = sh("sleep 60 >/dev/null 2>&1 & echo $!")
+	pid = pid:match("%d+")
+	assert(lfs.mkdir(busy .. "/mark2tex-lock"))
+	write(busy .. "/mark2tex-lock/pid", pid .. "\n")
+	local ok, err = pcall(function()
+		assert(mark2tex("notes.md") == 0)
+		assert(exists(busy), "pruned a locked build directory")
+		local code, out = mark2tex("--clean-all")
+		assert(code == 0, out)
+		assert(out:find("1 in use were kept", 1, true), out)
+		assert(exists(busy), "--clean-all removed a locked build directory")
+	end)
+	sh("kill " .. pid)
+	assert(ok, err)
+	assert(wait_for(function() return sh("kill -0 " .. pid) ~= 0 end, 3), "helper process " .. pid .. " survived")
+end)
+
+test("--clean removes the build directory of one output", function()
+	assert(mark2tex("notes.md") == 0)
+	local notes = assert(build_dir_for(pdf))
+	local code, out = mark2tex("--clean notes.md")
+	assert(code == 0, out)
+	assert(not exists(notes), "--clean left the build directory")
+	assert(exists(pdf), "--clean removed the PDF")
+	code, out = mark2tex("--clean notes.md")
+	assert(code == 0 and out:find("No build files", 1, true), out)
+end)
+
+test("--clean-all removes every unused build directory", function()
+	local code, out = mark2tex("--clean-all")
+	assert(code == 0, out)
+	assert(#build_dirs() == 0, "build directories left: " .. table.concat(build_dirs(), ", "))
+end)
+
+test("Ctrl-C stops the whole build", function()
+	write(source, "# Notes\n\nInterrupted.\n")
+	os.remove(pdf)
+	-- set -m gives the job its own process group, like a foreground job in a terminal.
+	local code, out = sh("set -m; " .. env .. "texlua " .. quote(cli) .. " notes.md >/dev/null 2>&1 & pid=$!; "
+		.. "for i in $(seq 40); do pgrep -f 'lualatex.*document.tex' >/dev/null && break; sleep 0.25; done; "
+		.. "kill -INT -$pid; wait $pid; echo status=$?")
+	assert(code == 0, out)
+	assert(wait_for(no_tex_processes, 3), "LaTeX processes survived Ctrl-C")
+	assert(not exists(pdf), "a PDF was published after Ctrl-C")
+end)
+
+test("watch rebuilds on changes and survives errors", function()
+	write(source, "# Notes\n\nWatch one.\n")
+	-- Redirect the whole background job, or it keeps this pipe open.
+	local code, out = sh("(" .. env .. "exec texlua " .. quote(cli) .. " notes.md --watch) </dev/null >"
+		.. quote(work .. "/watch.out") .. " 2>" .. quote(work .. "/watch.err") .. " & echo $!")
+	assert(code == 0, out)
+	local pid = out:match("%d+")
+	local ok, err = pcall(function()
+		assert(wait_for(function() return pdf_text(pdf):find("Watch one", 1, true) end, 60), "first build missing")
+		local busy_code, busy_out = mark2tex("notes.md")
+		assert(busy_code == 2 and busy_out:find("another mark2tex process", 1, true),
+			"second build of a watched output was not refused:\n" .. busy_out)
+		local clean_code, clean_out = mark2tex("--clean notes.md")
+		assert(clean_code == 2 and clean_out:find("in use by PID", 1, true), "--clean removed a watched build:\n" .. clean_out)
+		write(source, "# Notes\n\nWatch two.\n")
+		assert(wait_for(function() return pdf_text(pdf):find("Watch two", 1, true) end, 30), "change not picked up")
+		write(source, "# Notes\n\n$\\undefinedmacro$\n")
+		assert(wait_for(function()
+			local file = io.open(work .. "/watch.err")
+			local text = file and file:read("a") or ""
+			if file then file:close() end
+			return text:find("waiting for changes", 1, true)
+		end, 30), "failure hook did not run")
+		assert(pdf_text(pdf):find("Watch two", 1, true), "failed pass replaced the PDF")
+		write(source, "# Notes\n\nWatch three.\n")
+		assert(wait_for(function() return pdf_text(pdf):find("Watch three", 1, true) end, 30), "no rebuild after the fix")
+	end)
+	sh("kill -TERM " .. pid)
+	assert(ok, err)
+	assert(wait_for(no_tex_processes, 3), "latexmk -pvc survived kill")
+end)
+
+sh("rm -rf " .. quote(work))
+print(("%d of %d CLI tests passed"):format(count - failures, count))
+os.exit(failures == 0 and 0 or 1)

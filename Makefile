@@ -12,7 +12,7 @@ OVERLEAF_BUILD_DIR := $(DIST_DIR)/build/$(PACKAGE)-overleaf
 OVERLEAF_ARCHIVE := $(DIST_DIR)/$(PACKAGE)-overleaf.zip
 TLMGR_USER_TREE ?= $(abspath $(DIST_DIR)/tlmgr-usertree)
 
-.PHONY: test golden-update fuzz latex-smoke latex-lecture lecture-handout lecture-slides lecture-blocks cli-integration dist overleaf-zip clean-dist tlmgr-install-dry-run
+.PHONY: test golden-update fuzz latex-smoke latex-lecture lecture-handout lecture-slides lecture-blocks cli-texlua cli-integration dist overleaf-zip clean-dist tlmgr-install-dry-run
 
 test:
 	$(LUA) tests/run.lua
@@ -53,6 +53,8 @@ TEAL_PREREQUISITE := $(TEAL_LOCAL)
 endif
 endif
 TEAL_SOURCES := $(filter-out %.d.tl,$(wildcard src/mark2tex/*.tl))
+# The texlua CLI is compiled on its own, not bundled into mark2tex.lua.
+CLI_SOURCE := src/cli/mark2tex-cli.tl
 # Compiler settings (include path, gen target) live in tlconfig.lua.
 TEAL_GEN = $(TL) gen --check
 
@@ -78,6 +80,7 @@ teal_bundle = mkdir -p $(TEAL_BUILD_DIR); \
 # Regenerate the committed bundle after changing a Teal source.
 teal-gen: teal-version
 	@set -e; $(call teal_bundle,mark2tex.lua); echo "Wrote mark2tex.lua"
+	@$(TEAL_GEN) -o mark2tex-cli.lua $(CLI_SOURCE) >/dev/null; echo "Wrote mark2tex-cli.lua"
 
 # Fail when the committed bundle does not match the Teal sources.
 teal-check: teal-version
@@ -85,6 +88,11 @@ teal-check: teal-version
 	if ! cmp -s mark2tex.lua "$(TEAL_BUILD_DIR)/bundle-check.lua"; then \
 		diff -u mark2tex.lua "$(TEAL_BUILD_DIR)/bundle-check.lua" | head -40; \
 		echo "mark2tex.lua is out of date; run 'make teal-gen'." >&2; exit 1; \
+	fi; \
+	$(TEAL_GEN) -o "$(TEAL_BUILD_DIR)/cli-check.lua" $(CLI_SOURCE) >/dev/null; \
+	if ! cmp -s mark2tex-cli.lua "$(TEAL_BUILD_DIR)/cli-check.lua"; then \
+		diff -u mark2tex-cli.lua "$(TEAL_BUILD_DIR)/cli-check.lua" | head -40; \
+		echo "mark2tex-cli.lua is out of date; run 'make teal-gen'." >&2; exit 1; \
 	fi
 
 latex-smoke:
@@ -110,6 +118,10 @@ lecture-slides: LECTURE_JOB = folien
 lecture-blocks: LECTURE_JOB = blocks
 lecture-handout lecture-slides lecture-blocks:
 	cd tests/lecture && TEXINPUTS=.:$(CURDIR): LUAINPUTS=$(CURDIR): lualatex -recorder -interaction=nonstopmode -halt-on-error $(LECTURE_JOB).tex
+
+# End-to-end tests of the texlua CLI (needs latexmk, LuaLaTeX and pdftotext).
+cli-texlua:
+	$(TEXLUA) tests/cli_texlua.lua
 
 cli-integration:
 	@set -e; \
