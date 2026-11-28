@@ -26,6 +26,12 @@ local record Sha2
 end
 global sha2: Sha2
 
+local record Kpse
+	set_program_name: function(string)
+	find_file: function(string, string): string
+end
+global kpse: Kpse
+
 local SLIDE_FOOTER = [[\setbeamertemplate{footline}{%
   \leavevmode\hbox to \paperwidth{\hskip10mm\sffamily\scriptsize
     \MarkTwoTeXFooter\hfil\insertframenumber\hskip10mm}\vskip3mm}
@@ -455,16 +461,36 @@ local function validate(options: Options)
 	end
 end
 
--- The directory holding this script, mark2tex.sty and mark2tex.lua.
-local function script_directory(): string
-	return directory_of(absolute(arg[0]))
+-- Follow symlinks, so a link such as ~/.local/bin/mark2tex finds the files
+-- installed next to the script it points to.
+local function resolve_links(path: string): string
+	for _ = 1, 32 do
+		if lfs.symlinkattributes(path, "mode") ~= "link" then return path end
+		local pipe = io.popen("readlink " .. shell_quote(path))
+		local target = pipe:read("l")
+		pipe:close()
+		if not target or target == "" then return path end
+		if target:sub(1, 1) ~= "/" then target = directory_of(path) .. "/" .. target end
+		path = absolute(target)
+	end
+	fail("too many symbolic links: " .. path)
 end
 
-local function templates_directory(root: string): string
-	for _, candidate in ipairs({ root .. "/templates", root .. "/cli/mark2tex_cli/templates" }) do
-		if is_directory(candidate) then return candidate end
-	end
-	fail("built-in templates not found next to " .. root)
+-- The directory holding this script. In a checkout it also holds mark2tex.sty,
+-- mark2tex.lua and templates/; installed, Kpathsea finds those.
+local function script_directory(): string
+	return directory_of(resolve_links(absolute(arg[0])))
+end
+
+-- A built-in template: templates/ beside the script in a checkout, else the
+-- TeX tree, where an installation puts the files.
+local function template_file(root: string, name: string): string
+	local local_copy = root .. "/templates/" .. name
+	if is_file(local_copy) then return local_copy end
+	kpse.set_program_name("luatex")
+	local found = kpse.find_file(name, "tex")
+	if found then return found end
+	fail("built-in template not found: " .. name)
 end
 
 -- Build directories ---------------------------------------------------------
@@ -647,14 +673,14 @@ local function stage_bibliography(build: string, options: Options): {string}
 	return resources
 end
 
-local function stage_builtin(build: string, options: Options, templates: string, resources: {string})
+local function stage_builtin(build: string, options: Options, root: string, resources: {string})
 	local slides = options.format == "slides"
 	local body = "\\fontsize{12.75bp}{19.125bp}\\selectfont"
 	if options.font_size then
 		local size = tonumber(options.font_size)
 		body = ("\\fontsize{%dpt}{%gpt}\\selectfont"):format(size, size * 1.5)
 	end
-	update_file(build .. "/common.tex", render(read_file(templates .. "/common.tex"), { BODY = body }))
+	update_file(build .. "/common.tex", render(read_file(template_file(root, "mark2tex-common.tex")), { BODY = body }))
 
 	local footer = slides and SLIDE_FOOTER or ""
 	if options.no_footer then
@@ -676,7 +702,7 @@ local function stage_builtin(build: string, options: Options, templates: string,
 			or "\\ProvideDocumentCommand{\\parencite}{o m}{\\IfValueTF{#1}{\\cite[#1]{#2}}{\\cite{#2}}}",
 		PRINTBIBLIOGRAPHY = #resources == 0 and "" or (slides and PRINT_SLIDE_BIBLIOGRAPHY or PRINT_BIBLIOGRAPHY),
 	}
-	local template = read_file(templates .. "/" .. (slides and "slides.tex" or "article.tex"))
+	local template = read_file(template_file(root, slides and "mark2tex-slides.tex" or "mark2tex-article.tex"))
 	update_file(build .. "/document.tex", render(template, values))
 	remove_file(build .. "/mark2tex-template.tex")
 end
@@ -723,12 +749,12 @@ local function stage_custom(build: string, options: Options, resources: {string}
 end
 
 -- Write document.tex and its inputs; unchanged files are left alone.
-local function stage(build: string, options: Options, templates: string)
+local function stage(build: string, options: Options, root: string)
 	local resources = stage_bibliography(build, options)
 	if options.custom_template then
 		stage_custom(build, options, resources)
 	else
-		stage_builtin(build, options, templates, resources)
+		stage_builtin(build, options, root, resources)
 	end
 
 	local config: {string: any} = { document_id = options.source }
@@ -830,7 +856,7 @@ end
 -- Replace this process with latexmk -pvc; the hooks below run after each pass.
 local function watch(build: string, options: Options)
 	local texlua = "texlua"
-	local script = absolute(arg[0])
+	local script = resolve_links(absolute(arg[0]))
 	local function hook(...: string): string
 		local parts = { shell_quote(texlua), shell_quote(script) }
 		for _, part in ipairs({ ... }) do parts[#parts + 1] = shell_quote(part) end
@@ -881,7 +907,6 @@ local function main(arguments: {string}): integer
 	validate(options)
 	if options.clean then return clean(options) end
 	local root = script_directory()
-	local templates = templates_directory(root)
 	local build = build_directory(options)
 	make_directories(build)
 	-- A lock left by a killed process names a dead PID and is taken over.
@@ -890,7 +915,7 @@ local function main(arguments: {string}): integer
 	local ok, result = pcall(function(): integer
 		mark_used(build, options)
 		prune(build, options.verbose)
-		stage(build, options, templates)
+		stage(build, options, root)
 		set_search_paths(root, options)
 		if options.watch then
 			watch(build, options)

@@ -12,7 +12,7 @@ OVERLEAF_BUILD_DIR := $(DIST_DIR)/build/$(PACKAGE)-overleaf
 OVERLEAF_ARCHIVE := $(DIST_DIR)/$(PACKAGE)-overleaf.zip
 TLMGR_USER_TREE ?= $(abspath $(DIST_DIR)/tlmgr-usertree)
 
-.PHONY: test golden-update fuzz latex-smoke latex-lecture lecture-handout lecture-slides lecture-blocks cli-texlua cli-integration dist overleaf-zip clean-dist tlmgr-install-dry-run
+.PHONY: test golden-update fuzz latex-smoke latex-lecture lecture-handout lecture-slides lecture-blocks cli-texlua install-cli uninstall-cli cli-dist-check cli-integration dist overleaf-zip clean-dist tlmgr-install-dry-run
 
 test:
 	$(LUA) tests/run.lua
@@ -53,8 +53,11 @@ TEAL_PREREQUISITE := $(TEAL_LOCAL)
 endif
 endif
 TEAL_SOURCES := $(filter-out %.d.tl,$(wildcard src/mark2tex/*.tl))
-# The texlua CLI is compiled on its own, not bundled into mark2tex.lua.
+# The texlua CLI is compiled on its own, not bundled into mark2tex.lua, and
+# made an executable texlua script.
 CLI_SOURCE := src/cli/mark2tex-cli.tl
+cli_gen = $(TEAL_GEN) -o "$(TEAL_BUILD_DIR)/cli.lua" $(CLI_SOURCE) >/dev/null; \
+	{ printf '%s\n' '\#!/usr/bin/env texlua'; cat "$(TEAL_BUILD_DIR)/cli.lua"; } > "$(1)"
 # Compiler settings (include path, gen target) live in tlconfig.lua.
 TEAL_GEN = $(TL) gen --check
 
@@ -80,7 +83,7 @@ teal_bundle = mkdir -p $(TEAL_BUILD_DIR); \
 # Regenerate the committed bundle after changing a Teal source.
 teal-gen: teal-version
 	@set -e; $(call teal_bundle,mark2tex.lua); echo "Wrote mark2tex.lua"
-	@$(TEAL_GEN) -o mark2tex-cli.lua $(CLI_SOURCE) >/dev/null; echo "Wrote mark2tex-cli.lua"
+	@set -e; mkdir -p $(TEAL_BUILD_DIR); $(call cli_gen,mark2tex-cli.lua); chmod +x mark2tex-cli.lua; echo "Wrote mark2tex-cli.lua"
 
 # Fail when the committed bundle does not match the Teal sources.
 teal-check: teal-version
@@ -89,7 +92,7 @@ teal-check: teal-version
 		diff -u mark2tex.lua "$(TEAL_BUILD_DIR)/bundle-check.lua" | head -40; \
 		echo "mark2tex.lua is out of date; run 'make teal-gen'." >&2; exit 1; \
 	fi; \
-	$(TEAL_GEN) -o "$(TEAL_BUILD_DIR)/cli-check.lua" $(CLI_SOURCE) >/dev/null; \
+	$(call cli_gen,$(TEAL_BUILD_DIR)/cli-check.lua); \
 	if ! cmp -s mark2tex-cli.lua "$(TEAL_BUILD_DIR)/cli-check.lua"; then \
 		diff -u mark2tex-cli.lua "$(TEAL_BUILD_DIR)/cli-check.lua" | head -40; \
 		echo "mark2tex-cli.lua is out of date; run 'make teal-gen'." >&2; exit 1; \
@@ -123,6 +126,38 @@ lecture-handout lecture-slides lecture-blocks:
 cli-texlua:
 	$(TEXLUA) tests/cli_texlua.lua
 
+# Link the CLI from this checkout as $(BINDIR)/mark2tex. The script finds
+# mark2tex.sty, mark2tex.lua and templates/ beside its link target.
+PREFIX ?= $(HOME)/.local
+BINDIR ?= $(PREFIX)/bin
+install-cli: mark2tex-cli.lua
+	@mkdir -p "$(BINDIR)"
+	@ln -sf "$(CURDIR)/mark2tex-cli.lua" "$(BINDIR)/mark2tex"
+	@echo "Linked $(BINDIR)/mark2tex -> $(CURDIR)/mark2tex-cli.lua"
+
+uninstall-cli:
+	@if [ -L "$(BINDIR)/mark2tex" ] && [ "$$(readlink "$(BINDIR)/mark2tex")" = "$(CURDIR)/mark2tex-cli.lua" ]; then \
+		rm "$(BINDIR)/mark2tex"; echo "Removed $(BINDIR)/mark2tex"; \
+	else echo "$(BINDIR)/mark2tex is not a link to this checkout; left alone."; fi
+
+# Install the TeX Live archive into a TEXMFHOME under dist/ and build a
+# document with the installed CLI, outside this checkout's search paths.
+CLI_DIST_CHECK_DIR := $(abspath $(DIST_DIR)/cli-dist-check)
+cli-dist-check: $(DIST_ARCHIVE)
+	@set -e; \
+	check="$(CLI_DIST_CHECK_DIR)"; \
+	mkdir -p "$$check/bin" "$$check/doc"; \
+	xz -dc "$(DIST_ARCHIVE)" | tar -C "$$check" -xf -; \
+	ln -sf "$$check/texmf-dist/scripts/mark2tex/mark2tex-cli.lua" "$$check/bin/mark2tex"; \
+	printf '# Installed\n\nFrom the archive.\n' > "$$check/doc/check.md"; \
+	rm -f "$$check/doc/check-slides.pdf"; \
+	cd "$$check/doc"; \
+	export TEXMFHOME="$$check/texmf-dist" XDG_CACHE_HOME="$$check/cache" TEXINPUTS= LUAINPUTS=; \
+	"$$check/bin/mark2tex" --version; \
+	"$$check/bin/mark2tex" check.md --format slides --title Installed; \
+	pdftotext check-slides.pdf - | grep -q "From the archive"; \
+	echo "The installed CLI built $$check/doc/check-slides.pdf"
+
 cli-integration:
 	@set -e; \
 	work=$$(mktemp -d); \
@@ -139,13 +174,14 @@ dist: teal-check
 overleaf-zip: $(OVERLEAF_ARCHIVE)
 
 
-$(DIST_ARCHIVE): mark2tex.sty mark2tex.lua README.md LICENSE
+$(DIST_ARCHIVE): mark2tex.sty mark2tex.lua mark2tex-cli.lua $(wildcard templates/*.tex) README.md LICENSE
 	@mkdir -p "$(DIST_BUILD_DIR)/texmf-dist/tex/latex/mark2tex"
 	@mkdir -p "$(DIST_BUILD_DIR)/texmf-dist/scripts/mark2tex"
 	@mkdir -p "$(DIST_BUILD_DIR)/texmf-dist/doc/lualatex/mark2tex"
 	@mkdir -p "$(DIST_BUILD_DIR)/tlpkg/tlpobj"
 	@cp mark2tex.sty "$(DIST_BUILD_DIR)/texmf-dist/tex/latex/mark2tex/"
-	@cp mark2tex.lua "$(DIST_BUILD_DIR)/texmf-dist/scripts/mark2tex/"
+	@cp mark2tex.lua mark2tex-cli.lua "$(DIST_BUILD_DIR)/texmf-dist/scripts/mark2tex/"
+	@cp templates/*.tex "$(DIST_BUILD_DIR)/texmf-dist/tex/latex/mark2tex/"
 	@cp README.md LICENSE "$(DIST_BUILD_DIR)/texmf-dist/doc/lualatex/mark2tex/"
 	@{ \
 		echo "name $(PACKAGE)"; \

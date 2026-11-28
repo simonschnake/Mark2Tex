@@ -26,7 +26,12 @@ Die Prototypen aus Phase 1 und 2 sind als erste Teal-CLI umgesetzt: `src/cli/mar
 - **Konvertierung:** im LuaLaTeX-Lauf über eine generierte Lua-Datei mit denselben Einstellungen wie `scripts/convert.lua`. Der PDF-Text ist für Text, Handout und Folien (Lehrerausgabe) identisch mit der Python-CLI.
 - **Watch:** `latexmk -pvc` per `os.exec` mit Hooks. Erkennt Änderungen an der `.md`, läuft nach Fehlern weiter, und nach `kill` bleibt kein Prozess übrig.
 - **Tests:** `make cli-texlua` (`tests/cli_texlua.lua`, 24 Tests, auch in der CI). Dazu manuell geprüft: SIGTERM nur an die CLI beendet die Kinder per SIGPIPE in etwa 1 s.
-- **Noch nicht drin:** Format-Cache und Installation über TeX Live. Templates kommen noch aus `cli/mark2tex_cli/templates`.
+- **Befehl und Installation:** `mark2tex-cli.lua` ist ein ausführbares texlua-Skript (Shebang wird von `make teal-gen` gesetzt) und folgt Symlinks.
+    - `make install-cli` verlinkt den Checkout als `~/.local/bin/mark2tex` (`PREFIX`/`BINDIR` änderbar), `make uninstall-cli` entfernt nur diesen Link.
+    - `make dist` legt `mark2tex-cli.lua` nach `scripts/mark2tex/` und die Templates nach `tex/latex/mark2tex/`. Dort findet die CLI sie per `kpse`.
+    - `make cli-dist-check` (auch in der CI) entpackt das Archiv in ein leeres TEXMFHOME und baut damit ein PDF.
+- **Templates:** liegen jetzt in `templates/` als `mark2tex-article.tex`, `mark2tex-slides.tex` und `mark2tex-common.tex`. Die Python-CLI liest sie bis zu ihrer Entfernung von dort.
+- **Noch nicht drin:** Format-Cache. Ein `mark2tex`-Befehl über tlmgr ohne eigenen Symlink setzt eine Aufnahme in TeX Live voraus.
 - **Bekannte Unschönheit:** Im Watch-Modus schreibt latexmk trotz `-silent` Statuszeilen nach stdout.
 
 ## Ausgangslage

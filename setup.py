@@ -22,6 +22,10 @@ class BuildWithTeX(build_py):
             target = destination / source.relative_to(root)
             self.mkpath(str(target.parent))
             self.copy_file(str(source), str(target))
+        templates = Path(self.build_lib) / "mark2tex_cli" / "templates"
+        self.mkpath(str(templates))
+        for source in sorted((root / "templates").glob("*.tex")):
+            self.copy_file(str(source), str(templates / source.name))
 
 
 setup(cmdclass={"build_py": BuildWithTeX})

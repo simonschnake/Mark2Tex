@@ -1,3 +1,4 @@
+#!/usr/bin/env texlua
 
 
 
@@ -20,6 +21,12 @@ local VERSION = "0.2.0"
 
 
 local texos = os
+
+
+
+
+
+
 
 
 
@@ -456,15 +463,35 @@ local function validate(options)
 end
 
 
-local function script_directory()
-   return directory_of(absolute(arg[0]))
+
+local function resolve_links(path)
+   for _ = 1, 32 do
+      if lfs.symlinkattributes(path, "mode") ~= "link" then return path end
+      local pipe = io.popen("readlink " .. shell_quote(path))
+      local target = pipe:read("l")
+      pipe:close()
+      if not target or target == "" then return path end
+      if target:sub(1, 1) ~= "/" then target = directory_of(path) .. "/" .. target end
+      path = absolute(target)
+   end
+   fail("too many symbolic links: " .. path)
 end
 
-local function templates_directory(root)
-   for _, candidate in ipairs({ root .. "/templates", root .. "/cli/mark2tex_cli/templates" }) do
-      if is_directory(candidate) then return candidate end
-   end
-   fail("built-in templates not found next to " .. root)
+
+
+local function script_directory()
+   return directory_of(resolve_links(absolute(arg[0])))
+end
+
+
+
+local function template_file(root, name)
+   local local_copy = root .. "/templates/" .. name
+   if is_file(local_copy) then return local_copy end
+   kpse.set_program_name("luatex")
+   local found = kpse.find_file(name, "tex")
+   if found then return found end
+   fail("built-in template not found: " .. name)
 end
 
 
@@ -647,14 +674,14 @@ local function stage_bibliography(build, options)
    return resources
 end
 
-local function stage_builtin(build, options, templates, resources)
+local function stage_builtin(build, options, root, resources)
    local slides = options.format == "slides"
    local body = "\\fontsize{12.75bp}{19.125bp}\\selectfont"
    if options.font_size then
       local size = tonumber(options.font_size)
       body = ("\\fontsize{%dpt}{%gpt}\\selectfont"):format(size, size * 1.5)
    end
-   update_file(build .. "/common.tex", render(read_file(templates .. "/common.tex"), { BODY = body }))
+   update_file(build .. "/common.tex", render(read_file(template_file(root, "mark2tex-common.tex")), { BODY = body }))
 
    local footer = slides and SLIDE_FOOTER or ""
    if options.no_footer then
@@ -676,7 +703,7 @@ local function stage_builtin(build, options, templates, resources)
       "\\ProvideDocumentCommand{\\parencite}{o m}{\\IfValueTF{#1}{\\cite[#1]{#2}}{\\cite{#2}}}",
       PRINTBIBLIOGRAPHY = #resources == 0 and "" or (slides and PRINT_SLIDE_BIBLIOGRAPHY or PRINT_BIBLIOGRAPHY),
    }
-   local template = read_file(templates .. "/" .. (slides and "slides.tex" or "article.tex"))
+   local template = read_file(template_file(root, slides and "mark2tex-slides.tex" or "mark2tex-article.tex"))
    update_file(build .. "/document.tex", render(template, values))
    remove_file(build .. "/mark2tex-template.tex")
 end
@@ -723,12 +750,12 @@ local function stage_custom(build, options, resources)
 end
 
 
-local function stage(build, options, templates)
+local function stage(build, options, root)
    local resources = stage_bibliography(build, options)
    if options.custom_template then
       stage_custom(build, options, resources)
    else
-      stage_builtin(build, options, templates, resources)
+      stage_builtin(build, options, root, resources)
    end
 
    local config = { document_id = options.source }
@@ -830,7 +857,7 @@ end
 
 local function watch(build, options)
    local texlua = "texlua"
-   local script = absolute(arg[0])
+   local script = resolve_links(absolute(arg[0]))
    local function hook(...)
       local parts = { shell_quote(texlua), shell_quote(script) }
       for _, part in ipairs({ ... }) do parts[#parts + 1] = shell_quote(part) end
@@ -881,7 +908,6 @@ local function main(arguments)
    validate(options)
    if options.clean then return clean(options) end
    local root = script_directory()
-   local templates = templates_directory(root)
    local build = build_directory(options)
    make_directories(build)
 
@@ -890,7 +916,7 @@ local function main(arguments)
    local ok, result = pcall(function()
       mark_used(build, options)
       prune(build, options.verbose)
-      stage(build, options, templates)
+      stage(build, options, root)
       set_search_paths(root, options)
       if options.watch then
          watch(build, options)

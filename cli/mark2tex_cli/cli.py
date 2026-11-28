@@ -18,7 +18,8 @@ import time
 from . import cache
 
 HERE = Path(__file__).resolve().parent
-TEMPLATES = HERE / "templates"
+# Built-in templates: packaged beside this module, or templates/ in a checkout.
+TEMPLATES = HERE / "templates" if (HERE / "templates").is_dir() else HERE.parents[1] / "templates"
 TEX = HERE / "tex" if (HERE / "tex").is_dir() else HERE.parents[1]
 RUNTIME_BOUNDARY = "% mark2tex runtime\n"
 BUILD_FILES = ("document.pdf", "document.log", "build.log")
@@ -318,7 +319,7 @@ def stage_document(build, args, fragment, resources):
     slides = args.format == "slides"
     body = (rf"\fontsize{{{args.font_size}pt}}{{{int(args.font_size) * 1.5:g}pt}}\selectfont"
             if args.font_size else r"\fontsize{12.75bp}{19.125bp}\selectfont")
-    common = render((TEMPLATES / "common.tex").read_text(encoding="utf-8"), {"BODY": body})
+    common = render((TEMPLATES / "mark2tex-common.tex").read_text(encoding="utf-8"), {"BODY": body})
     (build / "common.tex").write_text(common, encoding="utf-8")
     footer = SLIDE_FOOTER if slides else ""
     if args.no_footer:
@@ -341,7 +342,7 @@ def stage_document(build, args, fragment, resources):
             r"\begin{frame}[t,allowframebreaks]{\refname}\printbibliography[heading=none]\end{frame}}"
             if slides else r"\printbibliography"),
     }
-    template = TEMPLATES / ("slides.tex" if slides else "article.tex")
+    template = TEMPLATES / ("mark2tex-slides.tex" if slides else "mark2tex-article.tex")
     return render(template.read_text(encoding="utf-8"), values)
 
 
