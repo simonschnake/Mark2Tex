@@ -71,6 +71,11 @@ erhalten.
   ein texlua-Skript (macOS und Linux); Installation per `make install-cli`
   aus dem Checkout oder mit dem TeX-Live-Archiv, das Skript und Templates
   unter `scripts/mark2tex/` bzw. `tex/latex/mark2tex/` mitbringt.
+- Standard-Templates: ein Ordner mit `template.yaml` in
+  `~/.config/mark2tex/templates` (oder `$MARK2TEX_TEMPLATES`) nennt die
+  LaTeX-Datei je Format, TeX- und Schriftpfade und Voreinstellungen;
+  `template: NAME` im Kopfblock oder `--template NAME` wählt ihn,
+  `--templates` listet sie.
 - Mehrere Varianten mit einem Aufruf: `--format`/`--audience` bzw. `format`/
   `audience` im Kopfblock nehmen Listen; jede Kombination wird als eigenes
   PDF parallel gebaut (eigene Kindprozesse mit `--variant`), nicht passende
@@ -170,7 +175,7 @@ erhalten.
   Recorder-/Ausgabeprüfungen und tatsächliche PDF-Linkziele.
 - `make -j2 latex-lecture`: Handout, Folien und Annotationen als PDFs bauen
   und mit `pdfinfo`/`pdftotext` prüfen.
-- `make cli-texlua` testet die CLI Ende-zu-Ende (45 Tests, parallel in
+- `make cli-texlua` testet die CLI Ende-zu-Ende (54 Tests, parallel in
   Gruppen: Optionen, Varianten, Literatur, Templates, Watch, Sperren,
   Aufräumen, Abbruch).
   `make cli-dist-check` führt dieselben Tests mit der aus dem

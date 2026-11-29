@@ -20,6 +20,9 @@ local record front_matter
 	-- blanked, so line numbers stay put. A malformed block gives nil, the
 	-- source, an error message and its line.
 	split: function(source: string): {string: Value}, string, string, integer
+	-- The same entries in a file of their own (no --- fences), such as a
+	-- template's template.yaml: metadata, or nil, an error and its line.
+	read: function(text: string): {string: Value}, string, integer
 end
 
 local KEY = "^([%a_][%w_-]*):(.*)$"
@@ -73,36 +76,15 @@ local function is_fence(line: string, closing: boolean): boolean
 	return text == "---" or (closing and text == "...")
 end
 
-function front_matter.split(source: string): {string: Value}, string, string, integer
-	local lines: {string} = {}
-	for line in (source .. "\n"):gmatch("([^\n]*)\n") do lines[#lines + 1] = line end
-	if not lines[1] or not is_fence(lines[1], false) then return nil, source end
-
-	local closing: integer
-	for index = 2, #lines do
-		if is_fence(lines[index], true) then
-			closing = index
-			break
-		end
-	end
-	if not closing then return nil, source end
-	local first_entry: string
-	for index = 2, closing - 1 do
-		local text = trim(lines[index])
-		if text ~= "" and text:sub(1, 1) ~= "#" then
-			first_entry = lines[index]
-			break
-		end
-	end
-	if not first_entry or not first_entry:match(KEY) then return nil, source end
-
+-- The entries on lines first to last: metadata, or nil, an error and its line.
+local function entries(lines: {string}, first: integer, last: integer): {string: Value}, string, integer
 	local metadata: {string: Value} = {}
 	local list_key: string
-	for index = 2, closing - 1 do
+	for index = first, last do
 		local line = lines[index]
 		local text = trim(line)
-		local function fail(message: string): {string: Value}, string, string, integer
-			return nil, source, message, index
+		local function fail(message: string): {string: Value}, string, integer
+			return nil, message, index
 		end
 		if text == "" or text:sub(1, 1) == "#" then
 			-- blank lines and comments
@@ -131,6 +113,44 @@ function front_matter.split(source: string): {string: Value}, string, string, in
 	for key, value in pairs(metadata) do
 		if value is {string} and #value == 0 then metadata[key] = "" end
 	end
+	return metadata
+end
+
+local function split_lines(text: string): {string}
+	local lines: {string} = {}
+	for line in (text .. "\n"):gmatch("([^\n]*)\n") do lines[#lines + 1] = line end
+	return lines
+end
+
+function front_matter.read(text: string): {string: Value}, string, integer
+	local lines = split_lines((text:gsub("\r\n", "\n")))
+	return entries(lines, 1, #lines)
+end
+
+function front_matter.split(source: string): {string: Value}, string, string, integer
+	local lines = split_lines(source)
+	if not lines[1] or not is_fence(lines[1], false) then return nil, source end
+
+	local closing: integer
+	for index = 2, #lines do
+		if is_fence(lines[index], true) then
+			closing = index
+			break
+		end
+	end
+	if not closing then return nil, source end
+	local first_entry: string
+	for index = 2, closing - 1 do
+		local text = trim(lines[index])
+		if text ~= "" and text:sub(1, 1) ~= "#" then
+			first_entry = lines[index]
+			break
+		end
+	end
+	if not first_entry or not first_entry:match(KEY) then return nil, source end
+
+	local metadata, err, line = entries(lines, 2, closing - 1)
+	if not metadata then return nil, source, err, line end
 
 	local body: {string} = {}
 	for index = 1, #lines do body[index] = index <= closing and "" or lines[index] end

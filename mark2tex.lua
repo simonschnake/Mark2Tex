@@ -1145,6 +1145,9 @@ local front_matter = {}
 
 
 
+
+
+
 local KEY = "^([%a_][%w_-]*):(.*)$"
 
 local function trim(text)
@@ -1196,36 +1199,15 @@ local function is_fence(line, closing)
    return text == "---" or (closing and text == "...")
 end
 
-function front_matter.split(source)
-   local lines = {}
-   for line in (source .. "\n"):gmatch("([^\n]*)\n") do lines[#lines + 1] = line end
-   if not lines[1] or not is_fence(lines[1], false) then return nil, source end
 
-   local closing
-   for index = 2, #lines do
-      if is_fence(lines[index], true) then
-         closing = index
-         break
-      end
-   end
-   if not closing then return nil, source end
-   local first_entry
-   for index = 2, closing - 1 do
-      local text = trim(lines[index])
-      if text ~= "" and text:sub(1, 1) ~= "#" then
-         first_entry = lines[index]
-         break
-      end
-   end
-   if not first_entry or not first_entry:match(KEY) then return nil, source end
-
+local function entries(lines, first, last)
    local metadata = {}
    local list_key
-   for index = 2, closing - 1 do
+   for index = first, last do
       local line = lines[index]
       local text = trim(line)
       local function fail(message)
-         return nil, source, message, index
+         return nil, message, index
       end
       if text == "" or text:sub(1, 1) == "#" then
 
@@ -1254,6 +1236,44 @@ function front_matter.split(source)
    for key, value in pairs(metadata) do
       if type(value) == "table" and #value == 0 then metadata[key] = "" end
    end
+   return metadata
+end
+
+local function split_lines(text)
+   local lines = {}
+   for line in (text .. "\n"):gmatch("([^\n]*)\n") do lines[#lines + 1] = line end
+   return lines
+end
+
+function front_matter.read(text)
+   local lines = split_lines((text:gsub("\r\n", "\n")))
+   return entries(lines, 1, #lines)
+end
+
+function front_matter.split(source)
+   local lines = split_lines(source)
+   if not lines[1] or not is_fence(lines[1], false) then return nil, source end
+
+   local closing
+   for index = 2, #lines do
+      if is_fence(lines[index], true) then
+         closing = index
+         break
+      end
+   end
+   if not closing then return nil, source end
+   local first_entry
+   for index = 2, closing - 1 do
+      local text = trim(lines[index])
+      if text ~= "" and text:sub(1, 1) ~= "#" then
+         first_entry = lines[index]
+         break
+      end
+   end
+   if not first_entry or not first_entry:match(KEY) then return nil, source end
+
+   local metadata, err, line = entries(lines, 2, closing - 1)
+   if not metadata then return nil, source, err, line end
 
    local body = {}
    for index = 1, #lines do body[index] = index <= closing and "" or lines[index] end
