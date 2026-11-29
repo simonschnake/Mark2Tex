@@ -3,7 +3,9 @@ local type Issue = require("mark2tex.issue")
 
 -- The AST has two stages. parse_blocks (and divs) produce RawBlock nodes whose
 -- text is still unparsed; parse turns them into Block nodes holding Inline
--- lists. Every node type is its own record, discriminated by its type field.
+-- lists. Every node type is its own record, discriminated by its type field,
+-- and the Inline and Block unions share none. Leaf blocks without inline
+-- content (rules, code, raw LaTeX, blank lines ...) are the same in both.
 
 local interface NodeBase
 	type: string
@@ -275,7 +277,7 @@ local record AstDocument
 	warnings: {Issue}
 end
 
--- The view that generic traversals use: every node may carry content.
+-- The one untyped view of a node, for nodes.content.
 local record ContentView
 	content: string | {Any | string}
 end
@@ -337,9 +339,10 @@ local record nodes
 	type SlideSubheading = SlideSubheading
 end
 
--- The content of any node (nil for nodes without one), for generic
--- traversals such as measuring or searching the AST. A resolved footnote
--- definition yields its blocks.
+-- The content of any node (nil for nodes without one). A resolved footnote
+-- definition yields its blocks. Only the math pass uses it, to split the
+-- text of whatever inline holds a placeholder; the writer and the other
+-- traversals branch on the node types instead.
 function nodes.content(node: Any): string | {Any | string}
 	if node is Footnote and node.blocks then
 		return node.blocks

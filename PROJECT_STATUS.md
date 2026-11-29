@@ -16,6 +16,20 @@ Blockquotes, Pipe-Tabellen, Zitationen, Mathematik, rohe LaTeX-Umgebungen,
 Links und Fußnoten. HTML-Kommentare bleiben als Kommentare im generierten TeX
 erhalten.
 
+### Parser
+
+- Der Blockparser liest Zeile für Zeile: An jedem Zeilenanfang werden die
+  Blockregeln in fester Reihenfolge versucht, der Rest ist Absatztext, der in
+  Setext-Überschriften, Absätze (`Paragraph`) und Leerzeilen (`Blank`)
+  zerfällt. Inline-Konstrukte enden am Absatz. Zitate und Listenpunkte lesen
+  ihre Zeilen mit demselben Parser und kennen über eine Zeilenzuordnung ihre
+  Quellzeilen; Divs funktionieren auch dort.
+- Getypter AST: getrennte Inline- und Block-Unions, der Writer verzweigt per
+  `is` ohne Casts.
+- `make parser-diff` vergleicht Rohblöcke, Warnungen und TeX mit einer
+  git-Revision über Golden-Eingaben, CommonMark-Beispiele, ein Fuzz-Korpus
+  und auf Wunsch weitere Texte (z. B. die Dissertation).
+
 ### Teal
 
 - Alle Module in `src/mark2tex/` sind in Teal geschrieben; dort liegt kein
@@ -173,11 +187,12 @@ automatisch angelegt.
 
 ## Offene Arbeiten
 
-- Der AST ist nur teilweise streng typisiert: stufenabhängige Felder
-  (Inhalt, Titel, Tabellenzellen) sind eine lose Union, der Writer castet.
-- Listen und Zitate sind zeilenorientiert gelesene Container, die übrigen
-  Blöcke werden weiterhin per LPeg erkannt. Ein vollständig
-  zeilenorientierter Blockparser bleibt ein möglicher Umbau.
+- Nur `nodes.content` (für den Mathe-Durchlauf) greift noch ungetypt auf
+  Knoten zu; Zeilenpositionen tragen bisher nur Div-Zäune und Warnungen,
+  noch nicht jeder Block.
+- Die einzelnen Blockregeln sind weiterhin LPeg-Muster; die Steuerung liest
+  Zeile für Zeile. Container werden rekursiv gelesen statt über einen
+  expliziten Stapel nach CommonMark.
 - Diagnosen existieren für Mathematik, LaTeX-Umgebungen und Fenced Divs;
   Positionsangaben und Warnungen für weitere Parserfälle können verbessert werden.
 - Vollständige CommonMark-Kompatibilität ist kein Ziel; die README-Liste

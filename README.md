@@ -958,6 +958,28 @@ Project layout:
 - `tests/` contains fixture tests, unit tests, golden snapshots, and LaTeX tests.
 - `scripts/` contains the bundler and development helpers.
 
+How a Markdown file becomes TeX:
+
+1. `front_matter` blanks a metadata block, and `comments` replaces HTML
+   comments with placeholders, keeping a map from lines to source lines.
+2. `parse_blocks` reads the text line by line. At each line start it tries
+   the block rules in a fixed order; lines where none matches are paragraph
+   text, which is split into setext headings, paragraphs and blank lines.
+   Blockquotes and list items collect their lines (without the marker or
+   indentation, with lazy continuation lines) and read them with the same
+   parser, so their blocks know their source lines too.
+3. `divs` selects the visible content of `:::` blocks, in containers as well.
+4. `parse` collects link and footnote definitions and parses the inline
+   content of every block into a typed AST (`nodes`): raw blocks first,
+   then blocks holding inlines.
+5. `lecture` arranges slides and handouts, and `write` turns the AST into TeX.
+
+`make parser-diff` compares the raw blocks, warnings and TeX of the parser at
+a git revision (`PARSER_BASE`, default `main`) with the current one over every
+golden input, the CommonMark examples, a fuzz corpus and the Markdown files in
+`PARSER_DIFF_EXTRA`. `PARSER_DIFF_MODE=tex` compares only warnings and TeX,
+`loose` also ignores blank lines.
+
 Edit the `.tl` files, never `mark2tex.lua`. Then regenerate the bundle and
 verify that it matches its sources:
 
