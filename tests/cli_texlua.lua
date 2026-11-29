@@ -684,7 +684,7 @@ test("watch follows the template, its inputs, the image and the bibliography", f
 		.. " --bibliography " .. quote(bib) .. " -o " .. quote(output) .. " --watch) </dev/null >"
 		.. quote(work .. "/watch2.out") .. " 2>" .. quote(work .. "/watch2.err") .. " & echo $!")
 	assert(code == 0, out)
-	local pid = out:match("%d+")
+	local pid = out:match("(%d+)%s*$")
 	local function shows(text)
 		return function() return pdf_text(output):find(text, 1, true) end
 	end
@@ -795,7 +795,7 @@ test("keeps build directories locked by a running process", function()
 	local busy = assert(build_dir_for(work .. "/busy.pdf"))
 	os.remove(work .. "/busy.md")
 	local _, pid = sh("sleep 60 >/dev/null 2>&1 & echo $!")
-	pid = pid:match("%d+")
+	pid = pid:match("(%d+)%s*$")
 	assert(lfs.mkdir(busy .. "/mark2tex-lock"))
 	write(busy .. "/mark2tex-lock/pid", pid .. "\n")
 	local ok, err = pcall(function()
@@ -862,7 +862,7 @@ test("watch recovers when started on a broken source", function()
 	local code, out = sh("(" .. env .. "exec " .. quote(cli) .. " notes.md -o recovered.pdf --watch) </dev/null >"
 		.. quote(work .. "/watch3.out") .. " 2>" .. quote(work .. "/watch3.err") .. " & echo $!")
 	assert(code == 0, out)
-	local pid = out:match("%d+")
+	local pid = out:match("(%d+)%s*$")
 	local ok, err = pcall(function()
 		assert(wait_for(function()
 			local file = io.open(work .. "/watch3.err")
@@ -884,10 +884,14 @@ group("processes")
 test("Ctrl-C stops the whole build", function()
 	write(source, "# Notes\n\nInterrupted.\n")
 	os.remove(pdf)
-	-- set -m gives the job its own process group, like a foreground job in a terminal.
-	local code, out = sh("set -m; (" .. env .. "exec " .. quote(cli) .. " notes.md) </dev/null >/dev/null 2>&1 & echo $!")
+	-- Like a foreground job in a terminal: its own process group, and SIGINT
+	-- at its default, which a shell's background job would otherwise ignore.
+	-- perl does both on macOS and Linux (dash has no job control in sh -c).
+	local code, out = sh("(" .. env .. "exec perl -e " .. quote("setpgrp(0, 0); $SIG{INT} = 'DEFAULT'; exec @ARGV")
+		.. " " .. quote(cli) .. " notes.md) </dev/null >/dev/null 2>&1 & echo $!")
 	assert(code == 0, out)
-	local pid = out:match("%d+")
+	local pid = assert(out:match("(%d+)%s*$"), out)
+	assert(tonumber(pid) > 1, out)
 	local started = wait_for(tex_running, 10)
 	sh("kill -INT -" .. pid)
 	assert(started, "LuaLaTeX never started")
@@ -907,7 +911,7 @@ test("watch rebuilds on changes and survives errors", function()
 	local code, out = sh("(" .. env .. "exec " .. quote(cli) .. " notes.md --watch) </dev/null >"
 		.. quote(work .. "/watch.out") .. " 2>" .. quote(work .. "/watch.err") .. " & echo $!")
 	assert(code == 0, out)
-	local pid = out:match("%d+")
+	local pid = out:match("(%d+)%s*$")
 	local ok, err = pcall(function()
 		assert(wait_for(function() return pdf_text(pdf):find("Watch one", 1, true) end, 60), "first build missing")
 		local busy_code, busy_out = mark2tex("notes.md")
