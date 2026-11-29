@@ -57,6 +57,10 @@ erhalten.
   ein texlua-Skript (macOS und Linux); Installation per `make install-cli`
   aus dem Checkout oder mit dem TeX-Live-Archiv, das Skript und Templates
   unter `scripts/mark2tex/` bzw. `tex/latex/mark2tex/` mitbringt.
+- Mehrere Varianten mit einem Aufruf: `--format`/`--audience` bzw. `format`/
+  `audience` im Kopfblock nehmen Listen; jede Kombination wird als eigenes
+  PDF parallel gebaut (eigene Kindprozesse mit `--variant`), nicht passende
+  Einstellungen entfallen dort. Watch beobachtet alle, Ctrl-C beendet alle.
 - Formate `text`, `handout` und `slides` (Beamer) aus derselben Quelle,
   jeweils auch als Dozentenausgabe (`--instructor`/`--dozent`). Dazu
   Speaker-Notes, Schreibrand, `--slide-level`, `--h1 section|frame|hide`.
@@ -148,7 +152,7 @@ erhalten.
   Recorder-/Ausgabeprüfungen und tatsächliche PDF-Linkziele.
 - `make -j2 latex-lecture`: Handout, Folien und Annotationen als PDFs bauen
   und mit `pdfinfo`/`pdftotext` prüfen.
-- `make cli-texlua` testet die CLI Ende-zu-Ende (40 Tests, parallel in
+- `make cli-texlua` testet die CLI Ende-zu-Ende (45 Tests, parallel in
   Gruppen: Optionen, Varianten, Literatur, Templates, Watch, Sperren,
   Aufräumen, Abbruch).
   `make cli-dist-check` führt dieselben Tests mit der aus dem

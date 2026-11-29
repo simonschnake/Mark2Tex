@@ -13,7 +13,7 @@
 
 local GROUPS = {
 	"basics", "layout", "images", "variants", "bibliography", "no-bibliography",
-	"templates", "template-watch", "build-directories", "updates", "processes", "front-matter",
+	"templates", "template-watch", "build-directories", "updates", "processes", "front-matter", "variants-at-once",
 }
 
 local root = arg[0]:match("^(.*)/tests/[^/]+$")
@@ -1048,6 +1048,118 @@ test("watch follows the front matter", function()
 	end
 	assert(ok, err)
 	assert(wait_for(no_tex_processes, 3), "latexmk -pvc survived kill")
+end)
+
+
+-- Several variants at once ---------------------------------------------------
+
+group("variants-at-once")
+
+local course_dir = work .. "/course"
+assert(lfs.mkdir(course_dir))
+local course = course_dir .. "/course.md"
+local COURSE = [[
+---
+title: Several variants
+format: [handout, slides]
+audience: [student, instructor]
+toc: true
+---
+
+# Part
+
+## Slide
+
+For everyone.
+
+::: instructor
+Instructor only.
+:::
+]]
+local VARIANTS = { "-handout", "-handout-dozent", "-slides", "-slides-dozent" }
+
+test("builds every combination of formats and audiences", function()
+	write(course, COURSE)
+	local code, out = mark2tex(quote(course) .. " --language english")
+	assert(code == 0, out)
+	for _, suffix in ipairs(VARIANTS) do
+		local text = pdf_text(course_dir .. "/course" .. suffix .. ".pdf")
+		assert(text:find("For everyone", 1, true), suffix .. ":\n" .. text)
+		assert((text:find("Instructor only", 1, true) ~= nil) == (suffix:find("dozent") ~= nil), suffix .. ":\n" .. text)
+		-- toc applies to the handouts, and is left out of the slides.
+		assert((text:find("Contents", 1, true) ~= nil) == (suffix:find("handout") ~= nil), suffix .. ":\n" .. text)
+		assert(out:find(course_dir .. "/course" .. suffix .. ".pdf", 1, true), out)
+	end
+	assert(out:find("(slides, instructor)", 1, true), out)
+end)
+
+test("takes formats and audiences from the command line", function()
+	local code, out = mark2tex(quote(course) .. " --language english --format text --format slides --audience student")
+	assert(code == 0, out)
+	assert(exists(course_dir .. "/course.pdf") and out:find("(text, student)", 1, true), out)
+	code, out = mark2tex(quote(course) .. " --language english --format text,handout --instructor")
+	assert(code == 0 and out:find("(handout, instructor)", 1, true), out)
+	assert(pdf_text(course_dir .. "/course-dozent.pdf"):find("Instructor only", 1, true))
+	-- One format and audience is a single build, with its strict checks.
+	code, out = mark2tex(quote(course) .. " --format slides --audience student --toc")
+	assert(code == 2 and out:find("apply to text and handout", 1, true), out)
+	for _, case in ipairs({
+		{ "-o " .. quote(work .. "/one.pdf"), "-o names one PDF" },
+		{ "--log-file " .. quote(work .. "/one.log"), "--log-file names one log" },
+		{ "--format text,handout --speaker-notes", "--speaker-notes requires a slides format" },
+		{ "--audience teacher", "--audience expects one of student, instructor" },
+		{ "--format handout,poster", "--format expects one of text, handout, slides" },
+	}) do
+		code, out = mark2tex(quote(course) .. " " .. case[1])
+		assert(code == 2 and out:find(case[2], 1, true), case[1] .. ":\n" .. out)
+	end
+end)
+
+test("reports a failing variant and builds the others", function()
+	local broken = course_dir .. "/broken.md"
+	-- \pause exists in Beamer only, so the handout fails.
+	write(broken, "---\nformat: [handout, slides]\n---\n\n## Slide\n\nFirst \\pause second.\n")
+	local code, out = mark2tex(quote(broken) .. " --language english")
+	assert(code == 1, out)
+	assert(out:find("(handout, student)", 1, true) and out:find("LaTeX compilation failed", 1, true), out)
+	assert(exists(course_dir .. "/broken-slides.pdf"), out)
+	assert(not exists(course_dir .. "/broken-handout.pdf"), out)
+end)
+
+test("cleans every variant", function()
+	local code, out = mark2tex("--clean " .. quote(course))
+	assert(code == 0, out)
+	local _, removed = out:gsub("Removed ", "")
+	assert(removed == 4, out)
+end)
+
+test("watches every variant and stops them together", function()
+	local watched = course_dir .. "/watched.md"
+	write(watched, "---\nformat: [handout, slides]\n---\n\n## Slide\n\nWatch one.\n")
+	local code, out = sh("(" .. env .. "exec " .. quote(cli) .. " " .. quote(watched) .. " --watch) </dev/null >"
+		.. quote(work .. "/watch5.out") .. " 2>" .. quote(work .. "/watch5.err") .. " & echo $!")
+	assert(code == 0, out)
+	local pid = out:match("(%d+)%s*$")
+	local function both(text)
+		return function()
+			return pdf_text(course_dir .. "/watched-handout.pdf"):find(text, 1, true)
+				and pdf_text(course_dir .. "/watched-slides.pdf"):find(text, 1, true)
+		end
+	end
+	local ok, err = pcall(function()
+		assert(wait_for(both("Watch one"), 60), "first builds missing")
+		write(watched, "---\nformat: [handout, slides]\n---\n\n## Slide\n\nWatch two.\n")
+		assert(wait_for(both("Watch two"), 30), "change not picked up by both")
+	end)
+	sh("kill -TERM " .. pid)
+	if not ok then
+		local file = io.open(work .. "/watch5.err")
+		err = tostring(err) .. "\n" .. (file and file:read("a"):sub(-1500) or "")
+		if file then file:close() end
+	end
+	assert(ok, err)
+	assert(wait_for(function() return sh("kill -0 " .. pid) ~= 0 end, 5), "the watch survived SIGTERM")
+	assert(wait_for(no_tex_processes, 5), "latexmk -pvc survived SIGTERM")
 end)
 
 

@@ -76,6 +76,13 @@ local PRINT_SLIDE_BIBLIOGRAPHY = "\\ifdefined\\MarkTwoTeXHasCitations{\\setbeame
 local record Options
 	source: string
 	output: string
+	-- The formats and audiences to build; one PDF per combination. A build
+	-- of several runs one child per combination with --variant FORMAT:AUDIENCE.
+	formats: {string}
+	audiences: {string}
+	variant: string
+	variants: {string}
+	-- The single build's format and audience.
 	format: string
 	title: string
 	author: string
@@ -128,18 +135,24 @@ the command line take precedence. Paths there are relative to SOURCE.
   ---
   title: "Lecture 5: Heat"
   author: Jane Doe
-  format: slides
+  format: [handout, slides]
+  audience: [student, instructor]
   bibliography: [refs.bib]
   toc: true
   ---
 
-Keys: title, author, date, format, paper, language, font-size, template,
+Several formats or audiences build one PDF for each combination, in
+parallel; settings that do not apply to a format, such as toc for slides,
+are left out there.
+
+Keys: title, author, date, format, audience, paper, language, font-size, template,
 title-image, toc, numbered, writing-margin, no-footer, slide-level, h1,
 bibliography, no-bibliography, citation-style.
 
 options:
   -o, --output FILE        output PDF (default: beside the input)
-  --format FORMAT          text, handout or slides (default: text)
+  --format FORMAT[,...]    text, handout or slides (default: text)
+  --audience WHO[,...]     student or instructor (default: student)
   --title TEXT             document title as plain text
   --author TEXT            author as plain text
   --date TEXT              date as plain text
@@ -154,7 +167,7 @@ options:
   --no-footer              hide the footer and page numbers
   --slide-level 1-6        slide heading level (default: 2)
   --h1 section|frame|hide  H1 handling on slides (default: section)
-  --instructor             build the instructor edition
+  --instructor             build the instructor edition (--audience instructor)
   --speaker-notes          show presenter notes on a second screen
   --bibliography FILE      cite from this .bib file; repeatable, added to
                            the files in $MARK2TEX_BIBLIOGRAPHY
@@ -311,6 +324,7 @@ local CHOICES: {{string}} = {
 	{ "font_size", "--font-size", "10", "11", "12" },
 	{ "slide_level", "--slide-level", "1", "2", "3", "4", "5", "6" },
 	{ "h1", "--h1", "section", "frame", "hide" },
+	{ "audience", "--audience", "student", "instructor" },
 }
 
 -- The allowed values of a field as a message, or nil when value is one.
@@ -328,14 +342,15 @@ end
 
 -- Defaults apply after the command line and the front matter.
 local DEFAULTS: {string: string} = {
-	format = "text", author = "", date = "", paper = "a4", language = "ngerman",
+	author = "", date = "", paper = "a4", language = "ngerman",
 	template = "stix", citation_style = "numeric",
 }
 
 local function parse_arguments(arguments: {string}): Options
 	local options: Options = { bibliography = {}, document_bibliography = {} }
 	local takes_value: {string: string} = {
-		["-o"] = "output", ["--output"] = "output", ["--format"] = "format",
+		["-o"] = "output", ["--output"] = "output", ["--format"] = "formats",
+		["--audience"] = "audiences", ["--variant"] = "variant",
 		["--title"] = "title", ["--author"] = "author", ["--date"] = "date",
 		["--paper"] = "paper", ["--language"] = "language", ["--font-size"] = "font_size",
 		["--template"] = "template", ["--title-image"] = "title_image",
@@ -365,6 +380,11 @@ local function parse_arguments(arguments: {string}): Options
 			end
 			if field == "bibliography" then
 				table.insert(options.bibliography, value)
+			elseif field == "formats" or field == "audiences" then
+				-- Repeatable, and a value may list several: --format handout,slides.
+				local list = (options as {string: {string}})[field] or {}
+				for item in value:gmatch("[^,%s]+") do list[#list + 1] = item end
+				(options as {string: {string}})[field] = list
 			else
 				(options as {string: string})[field] = value
 			end
@@ -391,11 +411,27 @@ local function parse_arguments(arguments: {string}): Options
 	end
 	if options.clean and options.watch then fail("--clean and --watch exclude each other") end
 	if not options.source then fail("expected a source file\n" .. USAGE) end
+	-- --instructor is short for --audience instructor.
+	if options.instructor then
+		options.audiences = options.audiences or {}
+		table.insert(options.audiences, "instructor")
+		options.instructor = nil
+	end
 	for _, choice in ipairs(CHOICES) do
 		local value = (options as {string: string})[choice[1]]
 		local expected = value ~= nil and choice_error(choice[1], value)
 		if expected then fail(("%s expects %s"):format(choice[2], expected)) end
 	end
+	local function check_list(name: string, list: {string})
+		if not list then return end
+		if #list == 0 then fail(("--%s expects a value"):format(name)) end
+		for _, item in ipairs(list) do
+			local expected = choice_error(name, item)
+			if expected then fail(("--%s expects %s"):format(name, expected)) end
+		end
+	end
+	check_list("format", options.formats)
+	check_list("audience", options.audiences)
 	return options
 end
 
@@ -528,10 +564,14 @@ local function template_file(root: string, name: string): string
 	fail("built-in template not found: " .. name)
 end
 
--- The settings a front matter block may give: the option field and its kind.
+local QUIET_VARIABLE = "MARK2TEX_VARIANT_CHILD"
+
+-- The settings a front matter block may give: the option field and its kind
+-- (and, for lists, the name their values are checked under).
 local FRONT_MATTER: {string: {string}} = {
 	title = { "title", "text" }, author = { "author", "text" }, date = { "date", "text" },
-	format = { "format", "text" }, paper = { "paper", "text" }, language = { "language", "text" },
+	format = { "formats", "list", "format" }, audience = { "audiences", "list", "audience" },
+	paper = { "paper", "text" }, language = { "language", "text" },
 	["font-size"] = { "font_size", "text" }, ["slide-level"] = { "slide_level", "text" },
 	h1 = { "h1", "text" }, ["citation-style"] = { "citation_style", "text" },
 	template = { "template", "path" }, ["title-image"] = { "title_image", "path" },
@@ -578,10 +618,21 @@ local function apply_front_matter(options: Options, root: string)
 			fail(("%s: front matter key %s expects %s"):format(source, key, expected))
 		end
 		if not entry then
-			io.stderr:write(("mark2tex: %s: front matter key %s is not used\n"):format(source, key))
+			-- The children of a build of several variants leave this to the parent.
+			if not os.getenv(QUIET_VARIABLE) then
+				io.stderr:write(("mark2tex: %s: front matter key %s is not used\n"):format(source, key))
+			end
 		elseif entry[2] == "flag" then
 			if not value is boolean then wrong("true or false") end
 			if fields[entry[1]] == nil then fields[entry[1]] = value end
+		elseif entry[2] == "list" then
+			if value is boolean then wrong("a value or a list of values") end
+			local list: {string} = value is string and { value } or value as {string}
+			for _, item in ipairs(list) do
+				local expected = choice_error(entry[3], item)
+				if expected then wrong(expected) end
+			end
+			if #list > 0 and fields[entry[1]] == nil then fields[entry[1]] = list end
 		elseif entry[2] == "paths" then
 			if value is boolean then wrong("a file or a list of files") end
 			local list: {string} = value is string and { value } or value as {string}
@@ -601,7 +652,31 @@ local function apply_front_matter(options: Options, root: string)
 	end
 end
 
--- The options of one invocation: command line, front matter, defaults.
+local function unique(list: {string}): {string}
+	local result: {string} = {}
+	local seen: {string: boolean} = {}
+	for _, item in ipairs(list) do
+		if not seen[item] then
+			seen[item] = true
+			result[#result + 1] = item
+		end
+	end
+	return result
+end
+
+-- In a build of several variants, settings that do not apply to a variant's
+-- format are left out there, instead of failing as they do for a single PDF.
+local function drop_inapplicable(options: Options)
+	if options.format == "slides" and options.template == "stix" then
+		options.paper, options.writing_margin, options.numbered, options.toc = "a4", nil, nil, nil
+	end
+	if options.format ~= "slides" then options.h1, options.speaker_notes = nil, nil end
+	if options.format == "text" then options.slide_level = nil end
+end
+
+-- The options of one invocation: command line, front matter, defaults. With
+-- several formats or audiences and no --variant, options.variants lists the
+-- combinations and nothing else is validated yet.
 local function prepare(arguments: {string}, root: string): Options
 	local options = parse_arguments(arguments)
 	if options.clean_all then return options end
@@ -609,6 +684,26 @@ local function prepare(arguments: {string}, root: string): Options
 	local fields = options as {string: any}
 	for field, value in pairs(DEFAULTS) do
 		if fields[field] == nil then fields[field] = value end
+	end
+	local formats = unique(options.formats or { "text" })
+	local audiences = unique(options.audiences or { "student" })
+	if options.variant then
+		local format, audience = options.variant:match("^(%a+):(%a+)$")
+		if not format then fail("--variant expects FORMAT:AUDIENCE") end
+		options.format, options.instructor = format, audience == "instructor"
+		drop_inapplicable(options)
+	elseif #formats * #audiences > 1 then
+		if options.output then fail("-o names one PDF; leave it out to build several formats or audiences") end
+		if options.log_file then fail("--log-file names one log; leave it out to build several formats or audiences") end
+		options.variants = {}
+		for _, format in ipairs(formats) do
+			for _, audience in ipairs(audiences) do
+				options.variants[#options.variants + 1] = format .. ":" .. audience
+			end
+		end
+		return options
+	else
+		options.format, options.instructor = formats[1], audiences[1] == "instructor"
 	end
 	validate(options)
 	return options
@@ -960,7 +1055,8 @@ local function forget_incomplete_run(build: string, source: string)
 end
 
 local function build_once(build: string, options: Options): integer
-	io.stderr:write("Compiling ", options.source:match("[^/]+$"), "…\n")
+	local variant = options.variant and (" (" .. options.variant:gsub(":", ", ") .. ")") or ""
+	io.stderr:write("Compiling ", options.source:match("[^/]+$"), variant, "…\n")
 	local command: {string} = {}
 	for _, part in ipairs(latexmk_command(options)) do command[#command + 1] = shell_quote(part) end
 	command[#command + 1] = "-interaction=nonstopmode"
@@ -1064,6 +1160,70 @@ local function run_hook(arguments: {string}): integer
 	fail("invalid hook call")
 end
 
+-- Build, watch or clean every variant, each in a child process of its own
+-- (with its own build directory and lock), all at once.
+local function run_variants(arguments: {string}, options: Options, root: string): integer
+	local runs: {{string}} = {}
+	local any_slides = false
+	for _, variant in ipairs(options.variants) do
+		local child: {string} = {}
+		for _, argument in ipairs(arguments) do child[#child + 1] = argument end
+		child[#child + 1] = "--variant"
+		child[#child + 1] = variant
+		-- Check every variant here, so an error is reported once and before
+		-- any build starts.
+		texos.setenv(QUIET_VARIABLE, "1")
+		prepare(child, root)
+		any_slides = any_slides or variant:match("^slides:") ~= nil
+		runs[#runs + 1] = child
+	end
+	if options.speaker_notes and not any_slides then fail("--speaker-notes requires a slides format") end
+	if options.h1 and not any_slides then fail("--h1 requires a slides format") end
+
+	local script = resolve_links(absolute(arg[0]))
+	local commands: {string} = {}
+	for index, child in ipairs(runs) do
+		local parts = { "texlua", shell_quote(script) }
+		for _, argument in ipairs(child) do parts[#parts + 1] = shell_quote(argument) end
+		commands[index] = table.concat(parts, " ")
+	end
+
+	if options.watch then
+		-- A shell runs the watches and stops them all on Ctrl-C or SIGTERM. Its
+		-- background jobs ignore SIGINT, so the trap sends them SIGTERM, by PID:
+		-- kill 0 could reach whoever started mark2tex.
+		local script_lines = { "pids=", "trap 'trap - INT TERM; kill $pids 2>/dev/null' INT TERM" }
+		for _, command in ipairs(commands) do
+			script_lines[#script_lines + 1] = command .. " </dev/null & pids=\"$pids $!\""
+		end
+		script_lines[#script_lines + 1] = "wait"
+		io.stderr:write(("Watching %d variants of %s (Ctrl-C to stop).\n"):format(#commands, options.source))
+		io.stderr:flush()
+		local _, err = texos.exec({ "sh", "-c", table.concat(script_lines, "\n") })
+		fail("could not start the watches: " .. tostring(err))
+	end
+
+	-- Each child's messages go to a file of their own and are shown in order,
+	-- so the log tails of two failing builds do not interleave.
+	local pipes: {FILE} = {}
+	local messages: {string} = {}
+	for index, command in ipairs(commands) do
+		messages[index] = os.tmpname()
+		pipes[index] = assert(io.popen(command .. " 2>" .. shell_quote(messages[index])))
+	end
+	local status = 0
+	for index, pipe in ipairs(pipes) do
+		local output = pipe:read("a")
+		local _, _, code = pipe:close()
+		io.stderr:write(read_file(messages[index]) or "")
+		os.remove(messages[index])
+		io.write(output)
+		io.stdout:flush()
+		if code == 2 or (code ~= 0 and status == 0) then status = code as integer end
+	end
+	return status
+end
+
 local function main(arguments: {string}): integer
 	if arguments[1] and arguments[1]:match("^%-%-hook%-") then
 		return run_hook(arguments)
@@ -1072,6 +1232,7 @@ local function main(arguments: {string}): integer
 	local root = script_directory()
 	local options = prepare(arguments, root)
 	if options.clean_all then return clean_all() end
+	if options.variants then return run_variants(arguments, options, root) end
 	if options.clean then return clean(options) end
 	local build = build_directory(options)
 	make_directories(build)

@@ -284,7 +284,7 @@ citation-style: authoryear
 bibliography. Options on the command line take precedence, so
 `mark2tex lecture5.md --format handout` builds the handout from the same file,
 and `--instructor` or `--speaker-notes` select a variant as before. The block
-accepts `title`, `author`, `date`, `format`, `paper`, `language`,
+accepts `title`, `author`, `date`, `format`, `audience`, `paper`, `language`,
 `font-size`, `template`, `title-image`, `toc`, `numbered`, `writing-margin`,
 `no-footer`, `slide-level`, `h1`, `bibliography`, `no-bibliography` and
 `citation-style`, with the same values as the options. Paths are relative to
@@ -299,6 +299,37 @@ changed title or layout setting is picked up with the next build; a change
 that renames the PDF or switches the template needs a new `--watch`.
 `\mdinput` skips the block, so the same file also works as a chapter of a
 LaTeX project.
+
+### Several variants at once
+
+`--format` and `--audience` (`student` or `instructor`) take several values,
+comma-separated or repeated, and so do `format` and `audience` in the
+front matter. One call then builds a PDF for every combination, in parallel,
+each with the usual name:
+
+```markdown
+---
+title: "Lecture 5: Heat conduction"
+format: [handout, slides]
+audience: [student, instructor]
+toc: true
+---
+```
+
+```sh
+mark2tex lecture5.md   # lecture5-handout.pdf, lecture5-handout-dozent.pdf,
+                       # lecture5-slides.pdf, lecture5-slides-dozent.pdf
+mark2tex lecture5.md --format slides --instructor   # just lecture5-slides-dozent.pdf
+```
+
+`--instructor` is short for `--audience instructor`. Settings that do not
+apply to a format are left out there instead of failing: `toc`, `numbered`,
+`writing-margin` and `paper` for slides with the built-in template, and
+`h1`, `speaker-notes` and `slide-level` where there are no slides. A single
+PDF keeps the strict checks. `-o` and `--log-file` name one file, so they
+need a single variant. If one variant fails, the others are still built and
+the command exits with status 1. `--watch` watches every variant, and Ctrl-C
+stops them all; `--clean` removes the build files of every variant.
 
 ### Use a complete LaTeX template
 
