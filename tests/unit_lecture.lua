@@ -20,6 +20,12 @@ local function count(text, pattern)
 end
 
 return function(assertions)
+	-- A paragraph of nothing but a comment makes no slide of its own.
+	function test_a_comment_before_the_first_heading_makes_no_slide()
+		local slides = render("<!-- note -->\n\n## Slide\n\nText\n", "slides")
+		assertions.assertEquals(count(slides, "\\begin{frame}"), 1)
+	end
+
 	function test_columns_and_tikz_script_caption()
 		local markdown = assert(files.read_file("examples/cli/waermeleitung.md"))
 		local slides = render(markdown, "slides")

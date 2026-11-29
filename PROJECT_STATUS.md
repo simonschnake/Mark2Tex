@@ -130,7 +130,7 @@ erhalten.
 - Ein `#` in Prosa und Überschriften wird als `\#` ausgegeben. Ein
   einzelner Backslash am Ende einer Überschrift bleibt sichtbar. Interne
   Fußnoten-Platzhalter werden auch neben unvollständigen optionalen
-  TeX-Argumenten aufgelöst. Die Cache-Versionskennung steht bei v27.
+  TeX-Argumenten aufgelöst. Die Cache-Versionskennung steht bei v28.
 - Lazy Continuation in Zitaten und Listenpunkten wie in CommonMark: Eine
   Zeile ohne `>` bzw. Einrückung setzt den Absatz fort, in dem der Container
   endet (auch verschachtelt), außer sie beginnt selbst einen Block (Marker,
