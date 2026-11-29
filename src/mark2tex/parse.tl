@@ -147,10 +147,13 @@ local function collect_definitions(ast: {RawBlock}, context: InlineContext, warn
 			if element is nodes.FootnoteDefinition then
 				element = nodes.raw_other("[^" .. element.identifier .. "]: " .. element.content)
 			elseif element is nodes.RawBlockquote then
-				element.blocks = collect_definitions(parse_blocks(normalize_input(element.content), false, true), context, warnings, disabled)
+				-- parse_blocks read a container's blocks along with it.
+				element.blocks = collect_definitions(element.blocks or parse_blocks(normalize_input(element.content), false, true),
+					context, warnings, disabled)
 			elseif element is nodes.RawList then
 				for _, item in ipairs(element.content) do
-					item.blocks = collect_definitions(parse_blocks(normalize_input(item.content), false, true), context, warnings, disabled)
+					item.blocks = collect_definitions(item.blocks or parse_blocks(normalize_input(item.content), false, true),
+						context, warnings, disabled)
 				end
 			end
 			result[#result + 1] = element
@@ -173,8 +176,9 @@ local function parse(str: string, config?: Config, source_id?: string): Document
 	for _, warning in ipairs(diagnostics.collect(masked:sub(2))) do
 		warnings[#warnings + 1] = warning
 	end
-	local block_ast = divs.select(parse_blocks(protected, lecture_profile), protected,
-		source, comment_tokens, config, source_id, warnings)
+	local lines = comments.line_numbers(source, protected, comment_tokens)
+	local block_ast = divs.select(parse_blocks(protected, lecture_profile, false, lines), protected,
+		config, source_id, warnings)
 	local fingerprint: string
 	if config and config.document_id then
 		fingerprint = md5.sumhexa(config.document_id)

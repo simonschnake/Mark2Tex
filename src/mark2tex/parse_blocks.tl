@@ -246,9 +246,36 @@ local function blank(line: string): boolean
 	return not line:find("%S")
 end
 
+local function count_lines(text: string): integer
+	local _, count = text:gsub("\n", "")
+	return count
+end
+
+-- While a block rule runs: the line map of the subject (entry i is the
+-- source line number of subject line i, or nil without one) and the index of
+-- the line the block starts on. Container rules build the line maps of their
+-- content from it. While probing (starts_block, ends_in_paragraph), rules
+-- only tell whether a block is there and do not parse container content.
+local record Context
+	lines: {integer}
+	first_line: integer
+	probing: boolean
+end
+local context: Context = { probing = false }
+
+-- The line map of a container's content: its lines are consecutive subject
+-- lines from first on, and the content is parsed as "\n" .. content, whose
+-- line 2 is the first of them.
+local function content_lines(map: {integer}, first: integer, count: integer): {integer}
+	if not map then return nil end
+	local slice: {integer} = { (map[first] or 1) - 1 }
+	for offset = 0, count - 1 do slice[#slice + 1] = map[first + offset] end
+	return slice
+end
+
 -- Set below, once the grammars exist: the block parse of a container's
 -- content, and whether a block element starts at a newline of a subject.
-local parse_content: function(string): {RawBlock}
+local parse_content: function(string, {integer}): {RawBlock}
 local starts_block: function(string, integer): boolean
 
 -- Whether text, a container's content so far, ends in a paragraph that one
@@ -256,7 +283,10 @@ local starts_block: function(string, integer): boolean
 -- content of a blockquote at its end, however deeply nested.
 local function ends_in_paragraph(text: string): boolean
 	if blank(text:match("([^\n]*)$")) then return false end
-	local blocks = parse_content("\n" .. text)
+	local probing = context.probing
+	context.probing = true
+	local blocks = parse_content("\n" .. text, nil)
+	context.probing = probing
 	local last = blocks and blocks[#blocks]
 	if last is nodes.RawOther then
 		return true
@@ -316,6 +346,8 @@ local function scan_list(subject: string, line_start: integer): integer | boolea
 
 	local list = nodes.raw_list(marker.kind, marker.start)
 	local finish = stop
+	-- The line each item starts on, for the line map of its content.
+	local map, item_line, item_start = context.lines, context.first_line, line_start
 	while marker do
 		local lines = { marker.first }
 		local column, marker_indent = marker.column, marker.indent
@@ -364,7 +396,11 @@ local function scan_list(subject: string, line_start: integer): integer | boolea
 			end
 			next_start = text_stop + 1
 		end
-		list.content[#list.content + 1] = nodes.raw_list_item(table.concat(lines, "\n"))
+		local item = nodes.raw_list_item(table.concat(lines, "\n"))
+		if not context.probing then
+			item.blocks = parse_content("\n" .. item.content, content_lines(map, item_line, #lines))
+		end
+		list.content[#list.content + 1] = item
 
 		-- The next item of the same kind, possibly after blank lines.
 		marker = nil
@@ -374,6 +410,8 @@ local function scan_list(subject: string, line_start: integer): integer | boolea
 				local sibling = not is_rule(text) and list_marker(text)
 				if sibling and sibling.kind == list.kind then
 					marker, stop, finish = sibling, text_stop, text_stop
+					item_line = item_line and item_line + count_lines(subject:sub(item_start, next_start - 1))
+					item_start = next_start
 				end
 				break
 			end
@@ -436,6 +474,7 @@ local function scan_quote(subject: string, line_start: integer): integer | boole
 	local lazy: LazyState = {}
 	local finish: integer
 	local next_start = line_start
+	local map, first_line = context.lines, context.first_line
 	while next_start <= #subject do
 		local text, text_stop = line_from(subject, next_start)
 		local content_start = lpeg.match(quote_marker, text) as integer
@@ -451,7 +490,11 @@ local function scan_quote(subject: string, line_start: integer): integer | boole
 		next_start = text_stop + 1
 	end
 	if #lines == 0 then return false end
-	return finish, nodes.blockquote(table.concat(lines, "\n"))
+	local quote = nodes.blockquote(table.concat(lines, "\n"))
+	if not context.probing then
+		quote.blocks = parse_content("\n" .. quote.content, content_lines(map, first_line, #lines))
+	end
+	return finish, quote
 end
 
 grammar.blockquote = #(newline * P(" ") ^ -3 * P(">")) * Cmt(newline, scan_quote)
@@ -642,24 +685,38 @@ end
 -- subject starts with a newline, so that its first line is a line start. A
 -- block can also end inside a line (display math, an environment); the rest
 -- of that line is paragraph text.
-local function read_blocks(rules: {Pattern}, subject: string): {RawBlock}
+--
+-- lines is the subject's line map (see Context); div fences get their source
+-- line and column from it.
+local function read_blocks(rules: {Pattern}, subject: string, lines: {integer}): {RawBlock}
 	local blocks: {RawBlock} = {}
 	local paragraph_start: integer
 	local position = 1
+	local line = 1 -- the subject line holding position
 	while position <= #subject do
 		local node, finish: RawBlock, integer
-		if subject:byte(position) == 10 then node, finish = block_at(rules, subject, position) end
+		if subject:byte(position) == 10 then
+			local saved_lines, saved_first = context.lines, context.first_line
+			context.lines, context.first_line = lines, line + 1
+			node, finish = block_at(rules, subject, position)
+			context.lines, context.first_line = saved_lines, saved_first
+		end
 		if node then
 			if paragraph_start then
 				blocks[#blocks + 1] = nodes.raw_other(subject:sub(paragraph_start, position - 1))
 				paragraph_start = nil
 			end
+			if node is nodes.DivFence then
+				node.line = lines and lines[line + 1] or line
+				node.column = node.position - position
+			end
 			blocks[#blocks + 1] = node
-			position = finish
 		else
 			paragraph_start = paragraph_start or position
-			position = subject:find("\n", position + 1, true) or #subject + 1
+			finish = subject:find("\n", position + 1, true) or #subject + 1
 		end
+		line = line + count_lines(subject:sub(position, finish - 1))
+		position = finish
 	end
 	if paragraph_start then blocks[#blocks + 1] = nodes.raw_other(subject:sub(paragraph_start)) end
 	return blocks
@@ -715,16 +772,22 @@ local function postprocess(blocks: {RawBlock}): {RawBlock}
 	return result
 end
 
-parse_content = function(text: string): {RawBlock}
-	return postprocess(read_blocks(NESTED_RULES, text))
+parse_content = function(text: string, lines: {integer}): {RawBlock}
+	return postprocess(read_blocks(NESTED_RULES, text, lines))
 end
 starts_block = function(subject: string, newline_position: integer): boolean
-	return block_at(CLASSIC_RULES, subject, newline_position) ~= nil
+	local probing = context.probing
+	context.probing = true
+	local found = block_at(CLASSIC_RULES, subject, newline_position) ~= nil
+	context.probing = probing
+	return found
 end
 
-local function parse_blocks(str: string, lecture_profile?: boolean, nested?: boolean): {RawBlock}
-	if nested then return parse_content(str) end
-	return postprocess(read_blocks(lecture_profile and LECTURE_RULES or CLASSIC_RULES, str))
+-- lines maps the lines of str to source lines (see Context); without it, a
+-- line's number is its index minus one, as str starts with a newline.
+local function parse_blocks(str: string, lecture_profile?: boolean, nested?: boolean, lines?: {integer}): {RawBlock}
+	if nested then return parse_content(str, lines) end
+	return postprocess(read_blocks(lecture_profile and LECTURE_RULES or CLASSIC_RULES, str, lines))
 end
 
 return parse_blocks

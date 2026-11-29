@@ -190,6 +190,9 @@ local record DivFence is NodeBase where self.type == "div_fence"
 	ending: integer
 	length: integer
 	attributes: string
+	-- The source line and column of the colons, set by parse_blocks.
+	line: integer
+	column: integer
 end
 
 local type RawBlock = RawHeader | RawList | RawOther | RawBlockquote

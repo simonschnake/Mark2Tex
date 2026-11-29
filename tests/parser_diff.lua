@@ -80,8 +80,12 @@ local VARIANTS = {
 	{ name = "slides-h1-hide-level-1", config = { profile = "slides", h1 = "hide", slide_level = 1 } },
 }
 
+-- Fields the old parser lacks: container blocks (parsed along with the
+-- container) and positions. The TeX output still covers what they change.
+local IGNORED_KEYS = { blocks = true, line = true, column = true }
+
 -- Deterministic text for any value, tables with sorted keys.
-local function serialize(value, out)
+local function serialize(value, out, ignored)
 	local kind = type(value)
 	if kind == "string" then
 		out[#out + 1] = ("%q"):format(value)
@@ -89,7 +93,9 @@ local function serialize(value, out)
 		out[#out + 1] = tostring(value)
 	else
 		local keys = {}
-		for key in pairs(value) do keys[#keys + 1] = key end
+		for key in pairs(value) do
+			if not (ignored and ignored[key]) then keys[#keys + 1] = key end
+		end
 		table.sort(keys, function(a, b)
 			if type(a) == type(b) then return a < b end
 			return type(a) < type(b)
@@ -97,7 +103,7 @@ local function serialize(value, out)
 		out[#out + 1] = "{"
 		for _, key in ipairs(keys) do
 			out[#out + 1] = tostring(key) .. "="
-			serialize(value[key], out)
+			serialize(value[key], out, ignored)
 			out[#out + 1] = ","
 		end
 		out[#out + 1] = "}"
@@ -117,7 +123,7 @@ local function raw_blocks(source)
 	local parts = {}
 	for _, case in ipairs({ { "classic", false, false }, { "lecture", true, false }, { "nested", false, true } }) do
 		local ok, blocks = pcall(parse_blocks, protected, case[2], case[3])
-		parts[#parts + 1] = case[1] .. ": " .. table.concat(serialize(ok and blocks or ("error: " .. tostring(blocks)), {}))
+		parts[#parts + 1] = case[1] .. ": " .. table.concat(serialize(ok and blocks or ("error: " .. tostring(blocks)), {}, IGNORED_KEYS))
 	end
 	return table.concat(parts, "\n")
 end
@@ -128,8 +134,10 @@ local function render(source, name)
 		local config = assert(core.resolve_config(variant.config))
 		local ok, result = pcall(function()
 			local ast = parse(source, config, name)
+			-- Warnings with their positions, as in the golden snapshots.
+			local warnings = table.concat(serialize(ast.warnings or {}, {}))
 			if config.profile then ast = lecture.structure(ast, config) end
-			return write(ast, config)
+			return warnings .. "\n" .. write(ast, config)
 		end)
 		parts[#parts + 1] = variant.name .. ": " .. (ok and result or ("error: " .. tostring(result)))
 	end

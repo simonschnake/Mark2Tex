@@ -114,6 +114,35 @@ end
 
 
 
+
+
+function comments.line_numbers(source, protected, tokens)
+   local numbers = {}
+   local token_index, offset = 1, 0
+   local source_line, scanned = 0, 1
+   local line_start = 1
+   while line_start do
+      while tokens[token_index] and tokens[token_index].protected_position < line_start do
+         local comment = tokens[token_index]
+         offset = comment.source_end - comment.protected_position - #comment.token
+         token_index = token_index + 1
+      end
+      local position = line_start + offset
+      local newline = source:find("\n", scanned, true)
+      while newline and newline < position do
+         source_line = source_line + 1
+         newline = source:find("\n", newline + 1, true)
+      end
+      scanned = position
+      numbers[#numbers + 1] = source_line
+      local next_newline = protected:find("\n", line_start, true)
+      line_start = next_newline and next_newline + 1
+   end
+   return numbers
+end
+
+
+
 function comments.starts_line(line)
    return line:match("^[ \t]*MARKTWOTEXCOMMENTX*%d+END") ~= nil
 end
@@ -627,8 +656,6 @@ local nodes = require("mark2tex.nodes")
 
 
 
-
-
 local divs = {}
 
 
@@ -695,11 +722,12 @@ local function classes(attributes)
    return result
 end
 
+
+
+
 function divs.select(
    ast,
    protected,
-   source,
-   comment_tokens,
    config,
    source_id,
    warnings)
@@ -717,24 +745,6 @@ instructor = instructor == true, student = not instructor, }
       return marker
    end
    local previous_fence_end
-   local comment_index, offset = 1, 0
-   local line, line_start, scanned = 0, 1, 1
-
-   local function locate(position)
-      while comment_tokens[comment_index] and comment_tokens[comment_index].protected_position < position do
-         local comment = comment_tokens[comment_index]
-         offset = comment.source_end - comment.protected_position - #comment.token
-         comment_index = comment_index + 1
-      end
-      position = position + offset
-      local newline = source:find("\n", scanned, true)
-      while newline and newline < position do
-         line, line_start = line + 1, newline + 1
-         newline = source:find("\n", line_start, true)
-      end
-      scanned = position
-      return line, position - line_start + 1
-   end
 
    local function warn(message, at_line, at_column)
       local warning = { category = "div-fence", message = message,
@@ -754,7 +764,6 @@ line = at_line, column = at_column, }
          end
       else
          local node = block
-         node.line, node.column = locate(node.position)
          if parent and parent.visible and parent.annotation then
             local chunks = parent.annotation.chunks
             chunks[#chunks + 1] = protected:sub(previous_fence_end, node.position - 1)
@@ -2215,6 +2224,9 @@ package.preload["mark2tex.nodes"] = function(...)
 
 
 
+
+
+
 local nodes = {}
 
 
@@ -2548,10 +2560,13 @@ target = { destination = element.destination, title = element.title }, }
          if element.type == "footnote_definition" then
             element = nodes.raw_other("[^" .. element.identifier .. "]: " .. element.content)
          elseif element.type == "blockquote" then
-            element.blocks = collect_definitions(parse_blocks(normalize_input(element.content), false, true), context, warnings, disabled)
+
+            element.blocks = collect_definitions(element.blocks or parse_blocks(normalize_input(element.content), false, true),
+            context, warnings, disabled)
          elseif element.type == "list" then
             for _, item in ipairs(element.content) do
-               item.blocks = collect_definitions(parse_blocks(normalize_input(item.content), false, true), context, warnings, disabled)
+               item.blocks = collect_definitions(item.blocks or parse_blocks(normalize_input(item.content), false, true),
+               context, warnings, disabled)
             end
          end
          result[#result + 1] = element
@@ -2574,8 +2589,9 @@ local function parse(str, config, source_id)
    for _, warning in ipairs(diagnostics.collect(masked:sub(2))) do
       warnings[#warnings + 1] = warning
    end
-   local block_ast = divs.select(parse_blocks(protected, lecture_profile), protected,
-   source, comment_tokens, config, source_id, warnings)
+   local lines = comments.line_numbers(source, protected, comment_tokens)
+   local block_ast = divs.select(parse_blocks(protected, lecture_profile, false, lines), protected,
+   config, source_id, warnings)
    local fingerprint
    if config and config.document_id then
       fingerprint = md5.sumhexa(config.document_id)
@@ -2868,6 +2884,33 @@ local function blank(line)
    return not line:find("%S")
 end
 
+local function count_lines(text)
+   local _, count = text:gsub("\n", "")
+   return count
+end
+
+
+
+
+
+
+
+
+
+
+
+local context = { probing = false }
+
+
+
+
+local function content_lines(map, first, count)
+   if not map then return nil end
+   local slice = { (map[first] or 1) - 1 }
+   for offset = 0, count - 1 do slice[#slice + 1] = map[first + offset] end
+   return slice
+end
+
 
 
 local parse_content
@@ -2878,7 +2921,10 @@ local starts_block
 
 local function ends_in_paragraph(text)
    if blank(text:match("([^\n]*)$")) then return false end
-   local blocks = parse_content("\n" .. text)
+   local probing = context.probing
+   context.probing = true
+   local blocks = parse_content("\n" .. text, nil)
+   context.probing = probing
    local last = blocks and blocks[#blocks]
    if last.type == "other" then
       return true
@@ -2938,6 +2984,8 @@ local function scan_list(subject, line_start)
 
    local list = nodes.raw_list(marker.kind, marker.start)
    local finish = stop
+
+   local map, item_line, item_start = context.lines, context.first_line, line_start
    while marker do
       local lines = { marker.first }
       local column, marker_indent = marker.column, marker.indent
@@ -2986,7 +3034,11 @@ local function scan_list(subject, line_start)
          end
          next_start = text_stop + 1
       end
-      list.content[#list.content + 1] = nodes.raw_list_item(table.concat(lines, "\n"))
+      local item = nodes.raw_list_item(table.concat(lines, "\n"))
+      if not context.probing then
+         item.blocks = parse_content("\n" .. item.content, content_lines(map, item_line, #lines))
+      end
+      list.content[#list.content + 1] = item
 
 
       marker = nil
@@ -2996,6 +3048,8 @@ local function scan_list(subject, line_start)
             local sibling = not is_rule(text) and list_marker(text)
             if sibling and sibling.kind == list.kind then
                marker, stop, finish = sibling, text_stop, text_stop
+               item_line = item_line and item_line + count_lines(subject:sub(item_start, next_start - 1))
+               item_start = next_start
             end
             break
          end
@@ -3058,6 +3112,7 @@ local function scan_quote(subject, line_start)
    local lazy = {}
    local finish
    local next_start = line_start
+   local map, first_line = context.lines, context.first_line
    while next_start <= #subject do
       local text, text_stop = line_from(subject, next_start)
       local content_start = lpeg.match(quote_marker, text)
@@ -3073,7 +3128,11 @@ local function scan_quote(subject, line_start)
       next_start = text_stop + 1
    end
    if #lines == 0 then return false end
-   return finish, nodes.blockquote(table.concat(lines, "\n"))
+   local quote = nodes.blockquote(table.concat(lines, "\n"))
+   if not context.probing then
+      quote.blocks = parse_content("\n" .. quote.content, content_lines(map, first_line, #lines))
+   end
+   return finish, quote
 end
 
 grammar.blockquote = #(newline * P(" ") ^ (-3) * P(">")) * Cmt(newline, scan_quote)
@@ -3264,24 +3323,38 @@ end
 
 
 
-local function read_blocks(rules, subject)
+
+
+
+local function read_blocks(rules, subject, lines)
    local blocks = {}
    local paragraph_start
    local position = 1
+   local line = 1
    while position <= #subject do
       local node, finish
-      if subject:byte(position) == 10 then node, finish = block_at(rules, subject, position) end
+      if subject:byte(position) == 10 then
+         local saved_lines, saved_first = context.lines, context.first_line
+         context.lines, context.first_line = lines, line + 1
+         node, finish = block_at(rules, subject, position)
+         context.lines, context.first_line = saved_lines, saved_first
+      end
       if node then
          if paragraph_start then
             blocks[#blocks + 1] = nodes.raw_other(subject:sub(paragraph_start, position - 1))
             paragraph_start = nil
          end
+         if node.type == "div_fence" then
+            node.line = lines and lines[line + 1] or line
+            node.column = node.position - position
+         end
          blocks[#blocks + 1] = node
-         position = finish
       else
          paragraph_start = paragraph_start or position
-         position = subject:find("\n", position + 1, true) or #subject + 1
+         finish = subject:find("\n", position + 1, true) or #subject + 1
       end
+      line = line + count_lines(subject:sub(position, finish - 1))
+      position = finish
    end
    if paragraph_start then blocks[#blocks + 1] = nodes.raw_other(subject:sub(paragraph_start)) end
    return blocks
@@ -3337,16 +3410,22 @@ local function postprocess(blocks)
    return result
 end
 
-parse_content = function(text)
-   return postprocess(read_blocks(NESTED_RULES, text))
+parse_content = function(text, lines)
+   return postprocess(read_blocks(NESTED_RULES, text, lines))
 end
 starts_block = function(subject, newline_position)
-   return block_at(CLASSIC_RULES, subject, newline_position) ~= nil
+   local probing = context.probing
+   context.probing = true
+   local found = block_at(CLASSIC_RULES, subject, newline_position) ~= nil
+   context.probing = probing
+   return found
 end
 
-local function parse_blocks(str, lecture_profile, nested)
-   if nested then return parse_content(str) end
-   return postprocess(read_blocks(lecture_profile and LECTURE_RULES or CLASSIC_RULES, str))
+
+
+local function parse_blocks(str, lecture_profile, nested, lines)
+   if nested then return parse_content(str, lines) end
+   return postprocess(read_blocks(lecture_profile and LECTURE_RULES or CLASSIC_RULES, str, lines))
 end
 
 return parse_blocks

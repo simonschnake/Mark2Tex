@@ -1,10 +1,8 @@
 local nodes = require("mark2tex.nodes")
-local type comments = require("mark2tex.comments")
 local type diagnostics = require("mark2tex.diagnostics")
 local type Config = require("mark2tex.default_config")
 
 local type RawBlock = nodes.RawBlock
-local type CommentToken = comments.Token
 local type Issue = diagnostics.Issue
 
 local record Warning is Issue
@@ -81,11 +79,12 @@ local function classes(attributes: string): {string}
 	return result
 end
 
+-- protected is the subject ast was read from: notes and footers take their
+-- text from it, between the fences' positions. Fences carry their source
+-- line and column (parse_blocks).
 function divs.select(
 	ast: {RawBlock},
 	protected: string,
-	source: string,
-	comment_tokens: {CommentToken},
 	config: Config,
 	source_id: string,
 	warnings: {Issue}
@@ -103,24 +102,6 @@ function divs.select(
 		return marker
 	end
 	local previous_fence_end: integer
-	local comment_index, offset = 1, 0
-	local line, line_start, scanned = 0, 1, 1
-
-	local function locate(position: integer): integer, integer
-		while comment_tokens[comment_index] and comment_tokens[comment_index].protected_position < position do
-			local comment = comment_tokens[comment_index]
-			offset = comment.source_end - comment.protected_position - #comment.token
-			comment_index = comment_index + 1
-		end
-		position = position + offset
-		local newline = source:find("\n", scanned, true)
-		while newline and newline < position do
-			line, line_start = line + 1, newline + 1
-			newline = source:find("\n", line_start, true)
-		end
-		scanned = position
-		return line, position - line_start + 1
-	end
 
 	local function warn(message: string, at_line: integer, at_column: integer)
 		local warning: Warning = { category = "div-fence", message = message,
@@ -140,7 +121,6 @@ function divs.select(
 			end
 		else
 			local node = block as Fence
-			node.line, node.column = locate(node.position)
 			if parent and parent.visible and parent.annotation then
 				local chunks = parent.annotation.chunks
 				chunks[#chunks + 1] = protected:sub(previous_fence_end, node.position - 1)

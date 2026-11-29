@@ -70,10 +70,14 @@ Rohblöcke und TeX-Ausgabe mit dem Parser von `main`.
    Der Differenztest vergleicht die Rohblöcke exakt. Umgeschaltet wird erst,
    wenn alles gleich ist. So bleibt der Parserwechsel getrennt von jeder
    AST-Änderung.
-2. **Container mit Kindblöcken.** Zitate und Listenpunkte tragen ihre Blöcke
+2. **Erledigt:** **Container mit Kindblöcken und Zeilenpositionen.** Zitate und Listenpunkte tragen ihre Blöcke
    direkt statt eines Strings. Das erneute Parsen in `parse.tl` und
    `ends_in_paragraph` entfallen, die lazy Fortsetzung wird eine Eigenschaft
    des Stapels.
+   Dazu (aus Phase 4 vorgezogen): `comments.line_numbers` ordnet jeder Zeile
+   des geschützten Texts ihre Quellzeile zu, Container geben Ausschnitte
+   davon an ihre Kinder weiter, und Div-Zäune tragen Zeile und Spalte selbst.
+   `divs.select` braucht kein `locate` mehr.
 3. **Absatzknoten.** Ein `Paragraph` pro Absatz statt `Other`-Läufen. Der
    Writer erzeugt die Leerzeilen zwischen Blöcken selbst. Die Ausgabe bleibt
    byte-gleich, außer bei Inline-Konstrukten über Absatzgrenzen (siehe unten).

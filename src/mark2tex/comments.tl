@@ -57,6 +57,35 @@ function comments.protect(source: string): string, {CommentToken}, string
 	return table.concat(output), tokens, table.concat(masked)
 end
 
+-- The source line of every line of the protected text: entry i is the
+-- number of newlines in source before the start of protected line i, so
+-- the line after the leading newline of "\n" .. body is body line 1. A
+-- comment spanning lines shifts every line after it.
+function comments.line_numbers(source: string, protected: string, tokens: {CommentToken}): {integer}
+	local numbers: {integer} = {}
+	local token_index, offset = 1, 0
+	local source_line, scanned = 0, 1
+	local line_start = 1
+	while line_start do
+		while tokens[token_index] and tokens[token_index].protected_position < line_start do
+			local comment = tokens[token_index]
+			offset = comment.source_end - comment.protected_position - #comment.token
+			token_index = token_index + 1
+		end
+		local position = line_start + offset
+		local newline = source:find("\n", scanned, true)
+		while newline and newline < position do
+			source_line = source_line + 1
+			newline = source:find("\n", newline + 1, true)
+		end
+		scanned = position
+		numbers[#numbers + 1] = source_line
+		local next_newline = protected:find("\n", line_start, true)
+		line_start = next_newline and next_newline + 1
+	end
+	return numbers
+end
+
 -- Whether a line of protected source starts with a comment placeholder.
 -- Such a line starts a block, as an HTML comment does in CommonMark.
 function comments.starts_line(line: string): boolean
