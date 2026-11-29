@@ -129,12 +129,17 @@ erhalten.
 - `make coverage`: Zeilenabdeckung der Teal-Module aus Unit-, Golden- und
   kurzem Fuzzlauf (derzeit 99,8 %), ohne zusätzliche Abhängigkeit; die CI
   schlägt unter 99,5 % fehl. Annotierte Listings in `tests/tmp/coverage/`.
+- `make coverage-cli`: dieselbe Messung für die CLI während ihrer
+  Ende-zu-Ende-Suite (derzeit 98,8 %, Grenze 98 %); ein `texlua`-Shim im
+  `PATH` leitet jeden Start des Skripts, auch die Watch-Hooks, durch den
+  Zeilen-Hook.
 - `make latex-smoke`: zwei LuaLaTeX-Läufe für aufgelöste Verweise,
   Recorder-/Ausgabeprüfungen und tatsächliche PDF-Linkziele.
 - `make -j2 latex-lecture`: Handout, Folien und Annotationen als PDFs bauen
   und mit `pdfinfo`/`pdftotext` prüfen.
-- `make cli-texlua` testet die CLI Ende-zu-Ende (30 Tests: Optionen,
-  Varianten, Literatur, Templates, Watch, Sperren, Aufräumen, Abbruch).
+- `make cli-texlua` testet die CLI Ende-zu-Ende (35 Tests, parallel in
+  Gruppen: Optionen, Varianten, Literatur, Templates, Watch, Sperren,
+  Aufräumen, Abbruch).
   `make cli-dist-check` führt dieselben Tests mit der aus dem
   TeX-Live-Archiv installierten CLI aus. Der CommonMark-PDF-Test prüft
   Überschriften, Umbruch, Liste, Inline-Bild und die beiden Linkziele.

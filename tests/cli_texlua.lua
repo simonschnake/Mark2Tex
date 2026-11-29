@@ -224,10 +224,72 @@ test("rejects invalid arguments", function()
 		"notes.md --template layout.tex --title-image layout.tex", "notes.md --language 'en gb'",
 		"notes.md --citation-style 'a b'", "notes.md --bibliography missing.bib", "notes.md --bibliography notes.md",
 		"notes.md --bibliography refs.bib --no-bibliography", "notes.md --log-file notes.txt",
+		"notes.md --unknown", "notes.md other.md", "--hook-unknown",
 	}) do
 		local code, out = mark2tex(arguments)
 		assert(code == 2, arguments .. ": expected exit code 2, got " .. tostring(code) .. "\n" .. out)
 	end
+end)
+
+test("prints its version and usage", function()
+	local code, out = mark2tex("--version")
+	assert(code == 0 and out:match("^mark2tex %d+%.%d+%.%d+\n$"), out)
+	code, out = mark2tex("--help")
+	assert(code == 0 and out:find("usage: mark2tex SOURCE", 1, true), out)
+end)
+
+test("expands ~ and .. in paths", function()
+	write(source, "# Notes\n\nTilde path.\n")
+	local code, out = sh(env .. "HOME=" .. quote(work) .. " " .. quote(cli) .. " '~/missing/../notes.md' -o '~/tilde.pdf'")
+	assert(code == 0, out)
+	assert(pdf_text(work .. "/tilde.pdf"):find("Tilde path", 1, true))
+end)
+
+-- make install-cli links the script, and a link may point to another link.
+test("runs through a chain of symbolic links", function()
+	assert(lfs.mkdir(work .. "/bin"))
+	assert(sh("ln -s " .. quote(cli) .. " " .. quote(work .. "/bin/first") .. " && ln -s first "
+		.. quote(work .. "/bin/mark2tex")) == 0)
+	local code, out = sh(env .. quote(work .. "/bin/mark2tex") .. " notes.md -o linked.pdf")
+	assert(code == 0, out)
+	assert(pdf_text(work .. "/linked.pdf"):find("Tilde path", 1, true))
+end)
+
+-- Installed from the TeX Live archive, the templates are not beside the script.
+test("finds the built-in templates through kpathsea", function()
+	local lonely = work .. "/lonely"
+	assert(lfs.mkdir(lonely))
+	assert(sh("cp " .. quote(root .. "/mark2tex-cli.lua") .. " " .. quote(lonely)) == 0)
+	local lonely_cli = quote(lonely .. "/mark2tex-cli.lua")
+	local search = "TEXINPUTS=" .. quote(root .. "/templates:" .. root .. ":") .. " LUAINPUTS=" .. quote(root .. ":") .. " "
+	local code, out = sh(env .. search .. lonely_cli .. " notes.md -o lonely.pdf")
+	assert(code == 0, out)
+	assert(pdf_text(work .. "/lonely.pdf"):find("Tilde path", 1, true))
+	-- Without them on the search path the build stops before LaTeX, unless a
+	-- TeX installation provides the package.
+	if sh("kpsewhich mark2tex-article.tex >/dev/null") ~= 0 then
+		code, out = sh(env .. "TEXINPUTS= " .. lonely_cli .. " notes.md -o lonely.pdf")
+		assert(code == 2 and out:find("built-in template not found: mark2tex-", 1, true), out)
+	end
+end)
+
+test("keeps the previous PDF when it cannot be replaced", function()
+	local locked = work .. "/locked output"
+	assert(lfs.mkdir(locked))
+	local output = locked .. "/notes.pdf"
+	assert(mark2tex("notes.md -o " .. quote(output)) == 0)
+	write(source, "# Notes\n\nUnpublished.\n")
+	assert(sh("chmod 555 " .. quote(locked)) == 0)
+	local writable = sh("test -w " .. quote(locked)) == 0 -- as root, chmod does not stop us
+	local code, out = mark2tex("notes.md -o " .. quote(output))
+	sh("chmod 755 " .. quote(locked))
+	if not writable then
+		assert(code == 1 and out:find("mark2tex: ", 1, true), "expected a failed publish:\n" .. out)
+		assert(pdf_text(output):find("Tilde path", 1, true), "the previous PDF was lost")
+	end
+	code, out = mark2tex("notes.md -o " .. quote(output))
+	assert(code == 0, out)
+	assert(pdf_text(output):find("Unpublished", 1, true))
 end)
 
 -- Options --------------------------------------------------------------------
@@ -712,7 +774,9 @@ test("removes build directories whose source is gone", function()
 	assert(mark2tex("gone.md") == 0)
 	local gone = assert(build_dir_for(work .. "/gone.pdf"))
 	os.remove(work .. "/gone.md")
-	assert(mark2tex("notes.md") == 0)
+	local code, out = mark2tex("notes.md --verbose")
+	assert(code == 0, out)
+	assert(out:find("Removed unused build files for [^\n]*/gone%.md\n"), out)
 	assert(not exists(gone), "build directory of a deleted source survived")
 end)
 

@@ -11,7 +11,7 @@ OVERLEAF_BUILD_DIR := $(DIST_DIR)/build/$(PACKAGE)-overleaf
 OVERLEAF_ARCHIVE := $(DIST_DIR)/$(PACKAGE)-overleaf.zip
 TLMGR_USER_TREE ?= $(abspath $(DIST_DIR)/tlmgr-usertree)
 
-.PHONY: test coverage golden-update fuzz latex-smoke latex-lecture lecture-handout lecture-slides lecture-blocks cli-texlua install-cli uninstall-cli cli-dist-check dist overleaf-zip clean-dist tlmgr-install-dry-run
+.PHONY: test coverage coverage-cli golden-update fuzz latex-smoke latex-lecture lecture-handout lecture-slides lecture-blocks cli-texlua install-cli uninstall-cli cli-dist-check dist overleaf-zip clean-dist tlmgr-install-dry-run
 
 test:
 	$(LUA) tests/run.lua
@@ -30,6 +30,23 @@ coverage: teal-check
 	$(TEXLUA) tests/coverage.lua run tests/golden.lua >/dev/null
 	$(TEXLUA) tests/coverage.lua run tests/fuzz.lua 300 $(FUZZ_SEED) >/dev/null
 	$(TEXLUA) tests/coverage.lua report $(COVERAGE_MIN)
+
+# Line coverage of the CLI from its end-to-end suite. A texlua shim first in
+# PATH sends every run of mark2tex-cli.lua through tests/coverage.lua: the
+# shebang, the watch hooks and nested processes all find texlua there.
+COVERAGE_CLI_MIN ?= 98
+COVERAGE_BIN := $(CURDIR)/tests/tmp/coverage-bin
+coverage-cli: teal-check
+	@set -e; real=$$(command -v $(TEXLUA)); \
+	mkdir -p "$(COVERAGE_BIN)" "$(CURDIR)/tests/tmp/coverage-cli"; \
+	find "$(CURDIR)/tests/tmp/coverage-cli" -name '*.hits' -type f -exec rm -f {} +; \
+	{ echo '#!/bin/sh'; \
+	  echo 'case "$$1" in */mark2tex-cli.lua|*/mark2tex) exec "'"$$real"'" "$(CURDIR)/tests/coverage.lua" run "$$@";; esac'; \
+	  echo 'exec "'"$$real"'" "$$@"'; } > "$(COVERAGE_BIN)/texlua"; \
+	chmod +x "$(COVERAGE_BIN)/texlua"; \
+	PATH="$(COVERAGE_BIN):$$PATH" MARK2TEX_COVERAGE_DIR="$(CURDIR)/tests/tmp/coverage-cli" \
+		"$$real" tests/cli_texlua.lua; \
+	"$$real" tests/coverage.lua report-cli $(COVERAGE_CLI_MIN)
 
 # Accept intended output changes into tests/golden/ (review the diff first).
 golden-update:

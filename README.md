@@ -905,7 +905,10 @@ make cli-dist-check
 and a short fuzz run execute, without any extra dependency. It prints the
 lines never run per module, writes annotated listings to
 `tests/tmp/coverage/`, and fails below `COVERAGE_MIN` (99.5 percent).
-The CLI in `src/cli/` is not measured; `make cli-texlua` tests it end to end.
+`make coverage-cli` does the same for the CLI in `src/cli/` while running its
+end-to-end suite: a `texlua` shim first in `PATH` routes every run of the
+script, including the watch hooks, through the line hook. It fails below
+`COVERAGE_CLI_MIN` (98 percent).
 
 GitHub Actions runs the Lua tests, Teal bundle check, coverage check,
 LuaLaTeX tests, and both CLI suites on pushes and pull requests. The weekly
