@@ -103,9 +103,12 @@ end)
 
 test("rebuilds after the source changes", function()
 	write(source, "# Notes\n\nSecond version.\n")
-	local code, out = mark2tex("notes.md --title 'Notes & more'")
+	local code, out = mark2tex("notes.md --title 'Notes & more' --verbose")
 	assert(code == 0, out)
 	assert(pdf_text(pdf):find("Second version", 1, true))
+	-- The regenerated fragment must not count as a changed input.
+	assert(out:find("Run number 1 of rule 'lualatex'", 1, true), "LuaLaTeX did not run:\n" .. out)
+	assert(not out:find("Run number 2 of rule 'lualatex'", 1, true), "LuaLaTeX ran twice:\n" .. out)
 end)
 
 test("builds slides into their own file", function()

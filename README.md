@@ -248,8 +248,7 @@ commands building the same PDF at once are refused; different PDFs build in
 parallel.
 
 Use `--watch` to build immediately and rebuild whenever one of those inputs
-changes. latexmk checks for changes every two seconds. Stop watching with
-Ctrl-C.
+changes. Stop watching with Ctrl-C.
 
 A failed build keeps the previous PDF and prints the end of the LaTeX log and
 the build directory. `--verbose` streams the LaTeX output, and `--log-file`

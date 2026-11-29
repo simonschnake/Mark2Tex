@@ -49,6 +49,11 @@ if not path then
   return
 end
 local mark2tex = dofile(path)
+-- Record the fragment as written before anything reads it. latexmk then treats
+-- it as generated and does not run LuaLaTeX again just because it changed.
+if kpse.record_output_file then
+  kpse.record_output_file(mark2tex.get_output_path(settings.source, settings.config))
+end
 local output, err = mark2tex.convert(settings.source, settings.config)
 if not output then
   tex.error("Mark2TeX failed to convert " .. settings.source, { err or "unknown error" })
@@ -870,6 +875,7 @@ local function watch(build, options)
    update_file(build .. "/mark2tex.latexmkrc", table.concat({
       "$success_cmd = " .. perl_string(hook("--hook-success", build, options.output, options.log_file)) .. ";",
       "$failure_cmd = " .. perl_string(hook("--hook-failure", build, options.log_file)) .. ";",
+      "$sleep_time = 0.3;",
       "",
    }, "\n"))
    assert(lfs.chdir(build))
