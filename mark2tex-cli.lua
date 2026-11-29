@@ -833,6 +833,16 @@ local function print_log_tail(build)
    io.stderr:write("Build files: ", build, "\n")
 end
 
+
+
+
+local function forget_incomplete_run(build, source)
+   local database = build .. "/document.fdb_latexmk"
+   if is_file(database) and not read_file(database):find('"' .. source .. '"', 1, true) then
+      os.remove(database)
+   end
+end
+
 local function build_once(build, options)
    io.stderr:write("Compiling ", options.source:match("[^/]+$"), "…\n")
    local command = {}
@@ -928,6 +938,7 @@ local function main(arguments)
       prune(build, options.verbose)
       stage(build, options, root)
       set_search_paths(root, options)
+      forget_incomplete_run(build, options.source)
       if options.watch then
          watch(build, options)
       end

@@ -1,12 +1,20 @@
 -- End-to-end tests for the texlua CLI (mark2tex-cli.lua).
 --
---   texlua tests/cli_texlua.lua [COMMAND]
+--   texlua tests/cli_texlua.lua [--group NAME] [COMMAND]
 --
 -- COMMAND is the CLI to test, such as an installed mark2tex; by default the
 -- checkout's mark2tex-cli.lua. Needs latexmk, LuaLaTeX and Poppler
 -- (pdftotext, pdfinfo, pdfimages), and a POSIX shell for the process checks.
--- Every test works in a fresh temporary directory with its own build cache,
--- so the user's cache is never touched.
+--
+-- The tests form groups that run in parallel, each in its own process with a
+-- fresh temporary directory, build cache and TMPDIR, so the user's cache is
+-- never touched. Tests within a group run in order and may build on each
+-- other. --group runs just one group.
+
+local GROUPS = {
+	"basics", "layout", "images", "variants", "bibliography", "no-bibliography",
+	"templates", "template-watch", "build-directories", "updates", "processes",
+}
 
 local root = arg[0]:match("^(.*)/tests/[^/]+$")
 if not root or root == "." then
@@ -14,7 +22,18 @@ if not root or root == "." then
 elseif root:sub(1, 1) ~= "/" then
 	root = lfs.currentdir() .. "/" .. root
 end
-local cli = arg[1] or root .. "/mark2tex-cli.lua"
+local only, cli
+do
+	local i = 1
+	while arg[i] do
+		if arg[i] == "--group" then
+			only, i = arg[i + 1], i + 2
+		else
+			cli, i = arg[i], i + 1
+		end
+	end
+end
+cli = cli or root .. "/mark2tex-cli.lua"
 if cli:sub(1, 1) ~= "/" then cli = lfs.currentdir() .. "/" .. cli end
 
 -- A personal default bibliography must not change what the tests see.
@@ -29,6 +48,41 @@ local function sh(script)
 	local output = pipe:read("a")
 	local _, _, status = pipe:close()
 	return status, output
+end
+
+-- Without --group, run every group in its own process and report them in order.
+if not only then
+	local texlua = arg[-1] or "texlua"
+	-- Biber unpacks itself below TMPDIR on its first run, which takes seconds.
+	-- Do it once here, so the groups share a warm copy of their own.
+	local _, made = sh("mktemp -d " .. quote((os.getenv("TMPDIR") or "/tmp"):gsub("/$", "") .. "/mark2tex-cli-biber.XXXXXX"))
+	local biber_tmp = made:gsub("%s+$", "")
+	sh("TMPDIR=" .. quote(biber_tmp) .. " biber --version >/dev/null 2>&1")
+	-- Open pipes rather than "&" jobs: a shell starts those with SIGINT
+	-- ignored, which the Ctrl-C test would inherit.
+	local pipes = {}
+	for _, name in ipairs(GROUPS) do
+		pipes[name] = assert(io.popen(("MARK2TEX_TEST_BIBER_TMP=%s %s %s --group %s %s 2>&1"):format(
+			quote(biber_tmp), quote(texlua), quote(arg[0]), name, quote(cli))))
+	end
+	local passed, total, failed_groups = 0, 0, {}
+	for _, name in ipairs(GROUPS) do
+		local text = pipes[name]:read("a")
+		pipes[name]:close()
+		local good, all = text:match("(%d+) of (%d+) CLI tests passed%s*$")
+		io.write((text:gsub("%d+ of %d+ CLI tests passed%s*$", "")))
+		if good then
+			passed, total = passed + tonumber(good), total + tonumber(all)
+			if good ~= all then failed_groups[#failed_groups + 1] = name end
+		else
+			io.write(("FAIL group %s did not finish:\n%s\n"):format(name, text:sub(-1500)))
+			failed_groups[#failed_groups + 1] = name
+		end
+	end
+	sh("rm -rf " .. quote(biber_tmp))
+	print(("%d of %d CLI tests passed"):format(passed, total))
+	if #failed_groups > 0 then print("Rerun a group with --group " .. table.concat(failed_groups, ", --group ")) end
+	os.exit(#failed_groups == 0 and 0 or 1)
 end
 
 local function write(path, content)
@@ -50,13 +104,23 @@ local work = os.getenv("TMPDIR") or "/tmp"
 local status, output = sh("mktemp -d " .. quote(work:gsub("/$", "") .. "/mark2tex-cli-test.XXXXXX"))
 assert(status == 0, output)
 work = output:gsub("%s+$", "")
-local env = "cd " .. quote(work) .. " && XDG_CACHE_HOME=" .. quote(work .. "/cache") .. " "
+-- XDG_CACHE_HOME also marks this group's processes for tex_processes().
+-- Biber unpacks itself below TMPDIR; a test TMPDIR keeps interrupted runs away
+-- from the user's copy. The group runner passes one it has already warmed.
+local tmp = os.getenv("MARK2TEX_TEST_BIBER_TMP")
+if not tmp then
+	tmp = work .. "/tmp"
+	assert(lfs.mkdir(tmp))
+end
+local marker = "XDG_CACHE_HOME=" .. work .. "/cache"
+local env = "cd " .. quote(work) .. " && XDG_CACHE_HOME=" .. quote(work .. "/cache")
+	.. " TMPDIR=" .. quote(tmp) .. " "
 
 local function mark2tex(arguments)
 	return sh(env .. quote(cli) .. " " .. arguments)
 end
 
--- Poll until check() is true; latexmk -pvc looks for changes every 2 s.
+-- Poll until check() is true.
 local function wait_for(check, seconds)
 	for _ = 1, seconds * 4 do
 		if check() then return true end
@@ -65,13 +129,33 @@ local function wait_for(check, seconds)
 	return false
 end
 
+-- Whether latexmk or LuaLaTeX runs for this group. ps shows the environment
+-- with E on macOS and e on Linux; other groups' processes carry other markers.
+local function tex_running()
+	local _, listing = sh("ps axwwE -o command= 2>/dev/null || ps axwwe -o command=")
+	for line in listing:gmatch("[^\n]+") do
+		local program = line:match("^%s*(%S+)") or ""
+		local script = line:match("^%s*%S+%s+(%S+)") or ""
+		local tex = program:find("lualatex", 1, true) or program:find("luahbtex", 1, true)
+			or (program .. " " .. script):find("latexmk", 1, true)
+		if tex and line:find(marker, 1, true) then return true end
+	end
+	return false
+end
+
 local function no_tex_processes()
-	local found = sh("pgrep -f " .. quote("latexmk.*document.tex|lualatex.*document.tex") .. " >/dev/null")
-	return found ~= 0
+	return not tex_running()
+end
+
+local current_group
+local function group(name)
+	current_group = name
 end
 
 local failures, count = 0, 0
 local function test(name, body)
+	assert(current_group, "test outside a group: " .. name)
+	if current_group ~= only then return end
 	count = count + 1
 	local ok, err = pcall(body)
 	if ok then
@@ -84,6 +168,8 @@ end
 
 local source = work .. "/notes.md"
 local pdf = work .. "/notes.pdf"
+
+group("basics")
 
 test("builds a PDF beside the source", function()
 	write(source, "# Notes\n\nFirst version with $x^2$.\n")
@@ -250,6 +336,8 @@ local function lecture_build(arguments)
 	return mark2tex(quote(lecture) .. " --language english " .. arguments)
 end
 
+group("layout")
+
 test("applies the built-in layout options", function()
 	local code, out = lecture_build("--format handout --paper letter --writing-margin --toc --numbered --font-size 12")
 	assert(code == 0, out)
@@ -272,6 +360,8 @@ test("applies the built-in layout options", function()
 	assert(code == 0, out)
 	assert(ones(work .. "/plain.pdf") == ones(work .. "/footer.pdf") - 1, "page number shown despite --no-footer")
 end)
+
+group("variants")
 
 test("builds every format and audience variant", function()
 	for _, case in ipairs({
@@ -308,6 +398,8 @@ test("builds every format and audience variant", function()
 	end
 end)
 
+group("layout")
+
 test("builds slide variants with their own file names", function()
 	local code, out = lecture_build("--format slides --instructor --speaker-notes --title Slides")
 	assert(code == 0, out)
@@ -321,6 +413,8 @@ test("builds slide variants with their own file names", function()
 	assert(text:find("StudentVariant", 1, true) and not text:find("InstructorOnly", 1, true), text)
 	assert(not text:find("Measurement", 1, true), "--h1 hide kept the H1:\n" .. text)
 end)
+
+group("images")
 
 test("rebuilds after an image beside the source changes", function()
 	local output = work .. "/image.pdf"
@@ -405,6 +499,8 @@ local function cited_build(file, arguments, environment)
 		.. " --language english " .. arguments)
 end
 
+group("bibliography")
+
 test("resolves citations from a bibliography", function()
 	local code, out = cited_build("cited.md", "--bibliography " .. quote(bib) .. " --citation-style authoryear")
 	assert(code == 0, out)
@@ -417,6 +513,8 @@ test("resolves citations from a bibliography", function()
 	assert(text:find("[1]", 1, true) and text:find("Computing Machinery", 1, true), text)
 end)
 
+group("no-bibliography")
+
 test("prints no bibliography without citations", function()
 	for _, format in ipairs({ "text", "slides" }) do
 		local code, out = cited_build("plain.md", "--format " .. format, bib)
@@ -428,6 +526,8 @@ test("prints no bibliography without citations", function()
 	assert(code == 0, out)
 	assert(not pdf_text(work .. "/unresolved.pdf"):find("Computing Machinery", 1, true))
 end)
+
+group("bibliography")
 
 test("rebuilds after the bibliography changes", function()
 	write(bib, BIBLIOGRAPHY:gsub("Computing Machinery", "Thinking Machinery"))
@@ -473,6 +573,8 @@ local custom_pdf = work .. "/custom.pdf"
 local custom = "--format slides --template " .. quote(layout) .. " --title 'Built & supplied' --title-image "
 	.. quote(cover) .. " -o " .. quote(custom_pdf)
 
+group("templates")
+
 test("fills a custom template", function()
 	local code, out = lecture_build(custom)
 	assert(code == 0, out)
@@ -509,6 +611,8 @@ test("copies the LaTeX log with --log-file", function()
 	file:close()
 	assert(content:find("^This is Lua"), content:sub(1, 200))
 end)
+
+group("template-watch")
 
 test("watch follows the template, its inputs, the image and the bibliography", function()
 	local output = work .. "/watched.pdf"
@@ -576,6 +680,8 @@ local function build_dir_for(output)
 		if marker:find(output, 1, true) then return path end
 	end
 end
+
+group("build-directories")
 
 test("keeps one build directory per output PDF", function()
 	write(source, "# Notes\n\nKeyed by output.\n")
@@ -658,6 +764,8 @@ test("--clean-all removes every unused build directory", function()
 	assert(#build_dirs() == 0, "build directories left: " .. table.concat(build_dirs(), ", "))
 end)
 
+group("updates")
+
 test("rebuilds after Mark2TeX itself changes", function()
 	-- A copy of the checkout, so the test never edits the real files.
 	local checkout = work .. "/checkout"
@@ -707,16 +815,26 @@ test("watch recovers when started on a broken source", function()
 	assert(wait_for(no_tex_processes, 3), "latexmk -pvc survived kill")
 end)
 
+group("processes")
+
 test("Ctrl-C stops the whole build", function()
 	write(source, "# Notes\n\nInterrupted.\n")
 	os.remove(pdf)
 	-- set -m gives the job its own process group, like a foreground job in a terminal.
-	local code, out = sh("set -m; " .. env .. quote(cli) .. " notes.md >/dev/null 2>&1 & pid=$!; "
-		.. "for i in $(seq 40); do pgrep -f 'lualatex.*document.tex' >/dev/null && break; sleep 0.25; done; "
-		.. "kill -INT -$pid; wait $pid; echo status=$?")
+	local code, out = sh("set -m; (" .. env .. "exec " .. quote(cli) .. " notes.md) </dev/null >/dev/null 2>&1 & echo $!")
 	assert(code == 0, out)
+	local pid = out:match("%d+")
+	local started = wait_for(tex_running, 10)
+	sh("kill -INT -" .. pid)
+	assert(started, "LuaLaTeX never started")
+	assert(wait_for(function() return sh("kill -0 " .. pid) ~= 0 end, 5), "the CLI survived Ctrl-C")
 	assert(wait_for(no_tex_processes, 3), "LaTeX processes survived Ctrl-C")
 	assert(not exists(pdf), "a PDF was published after Ctrl-C")
+	-- The interrupted run may not have recorded the source yet.
+	write(source, "# Notes\n\nAfter the interruption.\n")
+	local after_code, after_out = mark2tex("notes.md")
+	assert(after_code == 0, "the build after Ctrl-C failed:\n" .. after_out)
+	assert(pdf_text(pdf):find("After the interruption", 1, true))
 end)
 
 test("watch rebuilds on changes and survives errors", function()

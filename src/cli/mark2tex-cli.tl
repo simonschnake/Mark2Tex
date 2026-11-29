@@ -832,6 +832,16 @@ local function print_log_tail(build: string)
 	io.stderr:write("Build files: ", build, "\n")
 end
 
+-- latexmk only rebuilds when a recorded input changes. A first run cut short
+-- before the conversion never recorded the Markdown, so later edits would go
+-- unnoticed and latexmk would only repeat the old failure. Start afresh then.
+local function forget_incomplete_run(build: string, source: string)
+	local database = build .. "/document.fdb_latexmk"
+	if is_file(database) and not read_file(database):find('"' .. source .. '"', 1, true) then
+		os.remove(database)
+	end
+end
+
 local function build_once(build: string, options: Options): integer
 	io.stderr:write("Compiling ", options.source:match("[^/]+$"), "…\n")
 	local command: {string} = {}
@@ -927,6 +937,7 @@ local function main(arguments: {string}): integer
 		prune(build, options.verbose)
 		stage(build, options, root)
 		set_search_paths(root, options)
+		forget_incomplete_run(build, options.source)
 		if options.watch then
 			watch(build, options)
 		end
