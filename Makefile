@@ -11,7 +11,7 @@ OVERLEAF_BUILD_DIR := $(DIST_DIR)/build/$(PACKAGE)-overleaf
 OVERLEAF_ARCHIVE := $(DIST_DIR)/$(PACKAGE)-overleaf.zip
 TLMGR_USER_TREE ?= $(abspath $(DIST_DIR)/tlmgr-usertree)
 
-.PHONY: test golden-update fuzz latex-smoke latex-lecture lecture-handout lecture-slides lecture-blocks cli-texlua install-cli uninstall-cli cli-dist-check dist overleaf-zip clean-dist tlmgr-install-dry-run
+.PHONY: test coverage golden-update fuzz latex-smoke latex-lecture lecture-handout lecture-slides lecture-blocks cli-texlua install-cli uninstall-cli cli-dist-check dist overleaf-zip clean-dist tlmgr-install-dry-run
 
 test:
 	$(LUA) tests/run.lua
@@ -20,6 +20,16 @@ test:
 
 # make test runs a short fuzz pass; make fuzz runs a long one.
 TEST_FUZZ_SAMPLES ?= 2000
+
+# Line coverage of src/mark2tex/*.tl from the unit, golden and a short fuzz
+# run; annotated listings land in tests/tmp/coverage/. Fails below COVERAGE_MIN.
+COVERAGE_MIN ?= 99.5
+coverage: teal-check
+	@rm -f tests/tmp/coverage.hits
+	$(TEXLUA) tests/coverage.lua run tests/run.lua >/dev/null
+	$(TEXLUA) tests/coverage.lua run tests/golden.lua >/dev/null
+	$(TEXLUA) tests/coverage.lua run tests/fuzz.lua 300 $(FUZZ_SEED) >/dev/null
+	$(TEXLUA) tests/coverage.lua report $(COVERAGE_MIN)
 
 # Accept intended output changes into tests/golden/ (review the diff first).
 golden-update:

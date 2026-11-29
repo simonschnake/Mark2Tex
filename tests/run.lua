@@ -15,7 +15,41 @@ local function load_luaunit()
         end
     end
 
+    -- Tables compare by contents, as in luaunit.
+    local function same(left, right)
+        if type(left) ~= "table" or type(right) ~= "table" then
+            return left == right
+        end
+        for key, value in pairs(left) do
+            if not same(value, right[key]) then return false end
+        end
+        for key in pairs(right) do
+            if left[key] == nil then return false end
+        end
+        return true
+    end
+
+    local function show(value, depth)
+        if type(value) == "string" then return string.format("%q", value) end
+        if type(value) ~= "table" then return tostring(value) end
+        if (depth or 0) > 4 then return "{…}" end
+        local keys = {}
+        for key in pairs(value) do keys[#keys + 1] = key end
+        table.sort(keys, function(a, b) return tostring(a) < tostring(b) end)
+        local parts = {}
+        for _, key in ipairs(keys) do
+            parts[#parts + 1] = "[" .. show(key) .. "]=" .. show(value[key], (depth or 0) + 1)
+        end
+        return "{" .. table.concat(parts, ", ") .. "}"
+    end
+
     function fallback.assertEquals(actual, expected)
+        if type(actual) ~= "string" or type(expected) ~= "string" then
+            if not same(actual, expected) then
+                error("\nexpected:\n" .. show(expected) .. "\nactual:\n" .. show(actual), 2)
+            end
+            return
+        end
         if actual ~= expected then
             local position = 1
             local max = math.min(#tostring(actual), #tostring(expected))
@@ -165,5 +199,6 @@ require("tests.unit_lecture")(luaunit)
 require("tests.unit_robustness")(luaunit)
 require("tests.unit_commonmark")(luaunit)
 require("tests.unit_conformance")(luaunit)
+require("tests.unit_edge_cases")(luaunit)
 
 os.exit(luaunit.LuaUnit.run())

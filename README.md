@@ -901,8 +901,14 @@ make cli-texlua
 make cli-dist-check
 ```
 
-GitHub Actions runs the Lua tests, Teal bundle check, LuaLaTeX tests, and
-both CLI suites on pushes and pull requests. The weekly
+`make coverage` measures which lines of `src/mark2tex/*.tl` the unit, golden
+and a short fuzz run execute, without any extra dependency. It prints the
+lines never run per module, writes annotated listings to
+`tests/tmp/coverage/`, and fails below `COVERAGE_MIN` (99.5 percent).
+The CLI in `src/cli/` is not measured; `make cli-texlua` tests it end to end.
+
+GitHub Actions runs the Lua tests, Teal bundle check, coverage check,
+LuaLaTeX tests, and both CLI suites on pushes and pull requests. The weekly
 extended fuzz run uses 16,000 inputs and a seed based on the UTC date.
 Reproduce a reported seed with `make fuzz FUZZ_SEED=<seed> FUZZ_JOBS=1`.
 

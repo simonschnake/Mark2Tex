@@ -122,10 +122,13 @@ erhalten.
 
 ## Verifikation
 
-- `make test` führt 174 Lua- und Fixture-Tests sowie einen kurzen Fuzzlauf
+- `make test` führt 192 Lua- und Fixture-Tests sowie einen kurzen Fuzzlauf
   aus. Es vergleicht die Beispiele und Fixtures in sechs Profilvarianten mit
   den Golden-Snapshots in `tests/golden/`.
 - `make teal-check`: das Bundle stimmt mit den Teal-Quellen überein.
+- `make coverage`: Zeilenabdeckung der Teal-Module aus Unit-, Golden- und
+  kurzem Fuzzlauf (derzeit 99,8 %), ohne zusätzliche Abhängigkeit; die CI
+  schlägt unter 99,5 % fehl. Annotierte Listings in `tests/tmp/coverage/`.
 - `make latex-smoke`: zwei LuaLaTeX-Läufe für aufgelöste Verweise,
   Recorder-/Ausgabeprüfungen und tatsächliche PDF-Linkziele.
 - `make -j2 latex-lecture`: Handout, Folien und Annotationen als PDFs bauen
