@@ -171,9 +171,11 @@ return function(unit)
 		unit.assertEquals(blocks[2].level, 1)
 		unit.assertEquals(blocks[2].content, "Title")
 		-- Four spaces of indentation, a blank line, or other characters: no heading.
-		for _, source in ipairs({ "\nTitle\n    ===", "\nTitle\n\n===", "\nTitle\n=== x", "\n===" }) do
+		for _, source in ipairs({ "\nTitle\n    ===", "\nTitle\n=== x", "\n===" }) do
 			unit.assertEquals(types(parse_blocks(source)), "other")
 		end
+		-- After a blank line, === is a paragraph of its own.
+		unit.assertEquals(types(parse_blocks("\nTitle\n\n===")), "other other")
 		-- --- under text stays a rule, as before.
 		unit.assertEquals(types(parse_blocks("\nTitle\n---")), "other horizontal_rule")
 	end

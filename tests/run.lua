@@ -202,5 +202,6 @@ require("tests.unit_conformance")(luaunit)
 require("tests.unit_edge_cases")(luaunit)
 require("tests.unit_front_matter")(luaunit)
 require("tests.unit_lazy")(luaunit)
+require("tests.unit_paragraphs")(luaunit)
 
 os.exit(luaunit.LuaUnit.run())

@@ -78,9 +78,15 @@ Rohblöcke und TeX-Ausgabe mit dem Parser von `main`.
    des geschützten Texts ihre Quellzeile zu, Container geben Ausschnitte
    davon an ihre Kinder weiter, und Div-Zäune tragen Zeile und Spalte selbst.
    `divs.select` braucht kein `locate` mehr.
-3. **Absatzknoten.** Ein `Paragraph` pro Absatz statt `Other`-Läufen. Der
+3. **Erledigt:** **Absatzknoten.** Ein `Paragraph` pro Absatz statt `Other`-Läufen. Der
    Writer erzeugt die Leerzeilen zwischen Blöcken selbst. Die Ausgabe bleibt
    byte-gleich, außer bei Inline-Konstrukten über Absatzgrenzen (siehe unten).
+   Umgesetzt als Aufteilen des Absatztexts: erst Setext-Überschriften im
+   ganzen Text (wie bisher), dann Absätze, jeder mit den Leerzeilen davor und
+   dem Zeilenumbruch nach seiner letzten Zeile. So bleiben Leerzeilen in
+   Folien, Setext-Fälle und ein Backslash am Absatzende (in der Thesis) wie
+   zuvor. Gegenüber `main` weichen 3 von 3759 Eingaben ab: ein `~~` über eine
+   Leerzeile (beabsichtigt) und zweimal nur die Reihenfolge von Warnungen.
 4. **Divs als Container, Positionen.** Div-Zäune öffnen und schließen
    Container im Stapel. `divs.select` wird ein Baumdurchlauf. Jeder Block
    kennt seine Startzeile, das `locate`-Rückrechnen entfällt.

@@ -685,6 +685,44 @@ end
 -- subject starts with a newline, so that its first line is a line start. A
 -- block can also end inside a line (display math, an environment); the rest
 -- of that line is paragraph text.
+-- Paragraph text up to the next block, as paragraphs: runs of non-blank
+-- lines, each with the blank lines before it, and blank lines at the end on
+-- their own. Together the pieces are the text again, so the output keeps its
+-- spacing (and a paragraph takes its leading blank lines into a slide, as
+-- before), but inline constructs end with their paragraph, as in CommonMark.
+-- Set below: setext headings split paragraph text (before it is split into
+-- paragraphs, so they see the text as one).
+local setext_headings: function(nodes.RawOther, {RawBlock})
+
+local function add_paragraphs(blocks: {RawBlock}, text: string)
+	local piece_start, previous_blank = 1, true
+	local segment = 1
+	while segment <= #text do
+		-- Each segment is a newline and its line; the first may lack the newline.
+		local next_segment = text:find("\n", segment + 1, true) or #text + 1
+		local is_blank = not text:sub(segment, next_segment - 1):find("%S")
+		-- A blank line after text ends the paragraph. The paragraph keeps the
+		-- newline after its last line, so a backslash there stays a TeX control
+		-- space, as when paragraphs were one text.
+		if is_blank and not previous_blank then
+			blocks[#blocks + 1] = nodes.raw_other(text:sub(piece_start, segment))
+			piece_start = segment + 1
+		end
+		previous_blank = is_blank
+		segment = next_segment
+	end
+	if piece_start <= #text then blocks[#blocks + 1] = nodes.raw_other(text:sub(piece_start)) end
+end
+
+-- Paragraph text up to the next block: setext headings, then paragraphs.
+local function add_text(blocks: {RawBlock}, text: string)
+	local parts: {RawBlock} = {}
+	setext_headings(nodes.raw_other(text), parts)
+	for _, part in ipairs(parts) do
+		if part is nodes.RawOther then add_paragraphs(blocks, part.content) else blocks[#blocks + 1] = part end
+	end
+end
+
 --
 -- lines is the subject's line map (see Context); div fences get their source
 -- line and column from it.
@@ -703,7 +741,7 @@ local function read_blocks(rules: {Pattern}, subject: string, lines: {integer}):
 		end
 		if node then
 			if paragraph_start then
-				blocks[#blocks + 1] = nodes.raw_other(subject:sub(paragraph_start, position - 1))
+				add_text(blocks, subject:sub(paragraph_start, position - 1))
 				paragraph_start = nil
 			end
 			if node is nodes.DivFence then
@@ -718,14 +756,14 @@ local function read_blocks(rules: {Pattern}, subject: string, lines: {integer}):
 		line = line + count_lines(subject:sub(position, finish - 1))
 		position = finish
 	end
-	if paragraph_start then blocks[#blocks + 1] = nodes.raw_other(subject:sub(paragraph_start)) end
+	if paragraph_start then add_text(blocks, subject:sub(paragraph_start)) end
 	return blocks
 end
 
 -- A setext heading: paragraph lines underlined by a line of = signs (up to
 -- three spaces indented). The --- underline stays a horizontal rule, and a
 -- slide break in lecture profiles. Splits the paragraph text around it.
-local function setext_headings(block: nodes.RawOther, result: {RawBlock})
+setext_headings = function(block: nodes.RawOther, result: {RawBlock})
 	local content = block.content
 	local paragraph_start: integer -- first character of the current paragraph line run
 	local consumed = 1 -- content before this index has been emitted
@@ -758,22 +796,8 @@ local function setext_headings(block: nodes.RawOther, result: {RawBlock})
 	end
 end
 
--- Setext headings are found in the paragraphs the grammar leaves.
-local function postprocess(blocks: {RawBlock}): {RawBlock}
-	if not blocks then return blocks end
-	local result: {RawBlock} = {}
-	for _, block in ipairs(blocks) do
-		if block is nodes.RawOther then
-			setext_headings(block, result)
-		else
-			result[#result + 1] = block
-		end
-	end
-	return result
-end
-
 parse_content = function(text: string, lines: {integer}): {RawBlock}
-	return postprocess(read_blocks(NESTED_RULES, text, lines))
+	return read_blocks(NESTED_RULES, text, lines)
 end
 starts_block = function(subject: string, newline_position: integer): boolean
 	local probing = context.probing
@@ -787,7 +811,7 @@ end
 -- line's number is its index minus one, as str starts with a newline.
 local function parse_blocks(str: string, lecture_profile?: boolean, nested?: boolean, lines?: {integer}): {RawBlock}
 	if nested then return parse_content(str, lines) end
-	return postprocess(read_blocks(lecture_profile and LECTURE_RULES or CLASSIC_RULES, str, lines))
+	return read_blocks(lecture_profile and LECTURE_RULES or CLASSIC_RULES, str, lines)
 end
 
 return parse_blocks

@@ -3326,6 +3326,44 @@ end
 
 
 
+
+
+
+
+local setext_headings
+
+local function add_paragraphs(blocks, text)
+   local piece_start, previous_blank = 1, true
+   local segment = 1
+   while segment <= #text do
+
+      local next_segment = text:find("\n", segment + 1, true) or #text + 1
+      local is_blank = not text:sub(segment, next_segment - 1):find("%S")
+
+
+
+      if is_blank and not previous_blank then
+         blocks[#blocks + 1] = nodes.raw_other(text:sub(piece_start, segment))
+         piece_start = segment + 1
+      end
+      previous_blank = is_blank
+      segment = next_segment
+   end
+   if piece_start <= #text then blocks[#blocks + 1] = nodes.raw_other(text:sub(piece_start)) end
+end
+
+
+local function add_text(blocks, text)
+   local parts = {}
+   setext_headings(nodes.raw_other(text), parts)
+   for _, part in ipairs(parts) do
+      if part.type == "other" then add_paragraphs(blocks, part.content) else blocks[#blocks + 1] = part end
+   end
+end
+
+
+
+
 local function read_blocks(rules, subject, lines)
    local blocks = {}
    local paragraph_start
@@ -3341,7 +3379,7 @@ local function read_blocks(rules, subject, lines)
       end
       if node then
          if paragraph_start then
-            blocks[#blocks + 1] = nodes.raw_other(subject:sub(paragraph_start, position - 1))
+            add_text(blocks, subject:sub(paragraph_start, position - 1))
             paragraph_start = nil
          end
          if node.type == "div_fence" then
@@ -3356,14 +3394,14 @@ local function read_blocks(rules, subject, lines)
       line = line + count_lines(subject:sub(position, finish - 1))
       position = finish
    end
-   if paragraph_start then blocks[#blocks + 1] = nodes.raw_other(subject:sub(paragraph_start)) end
+   if paragraph_start then add_text(blocks, subject:sub(paragraph_start)) end
    return blocks
 end
 
 
 
 
-local function setext_headings(block, result)
+setext_headings = function(block, result)
    local content = block.content
    local paragraph_start
    local consumed = 1
@@ -3396,22 +3434,8 @@ local function setext_headings(block, result)
    end
 end
 
-
-local function postprocess(blocks)
-   if not blocks then return blocks end
-   local result = {}
-   for _, block in ipairs(blocks) do
-      if block.type == "other" then
-         setext_headings(block, result)
-      else
-         result[#result + 1] = block
-      end
-   end
-   return result
-end
-
 parse_content = function(text, lines)
-   return postprocess(read_blocks(NESTED_RULES, text, lines))
+   return read_blocks(NESTED_RULES, text, lines)
 end
 starts_block = function(subject, newline_position)
    local probing = context.probing
@@ -3425,7 +3449,7 @@ end
 
 local function parse_blocks(str, lecture_profile, nested, lines)
    if nested then return parse_content(str, lines) end
-   return postprocess(read_blocks(lecture_profile and LECTURE_RULES or CLASSIC_RULES, str, lines))
+   return read_blocks(lecture_profile and LECTURE_RULES or CLASSIC_RULES, str, lines)
 end
 
 return parse_blocks

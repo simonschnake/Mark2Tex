@@ -2,7 +2,7 @@
 -- corpus, then compare two such records.
 --
 --   texlua tests/parser_diff.lua record BUNDLE OUTPUT [EXTRA_DIR]
---   texlua tests/parser_diff.lua compare BASE NEW
+--   texlua tests/parser_diff.lua compare BASE NEW [tex | loose]
 --
 -- record loads BUNDLE (any mark2tex.lua, e.g. one from git) and writes, for
 -- every input, the raw block list in the classic, lecture and nested modes
@@ -10,7 +10,10 @@
 -- inputs (examples/ and tests/), the CommonMark spec examples, the fuzz
 -- corpus in tests/tmp/parser-diff-corpus (tests/fuzz.lua --corpus) and the
 -- Markdown files in EXTRA_DIR, such as a thesis kept outside the repository.
--- compare lists the inputs whose records differ, with the first difference.
+-- compare lists the inputs whose records differ, with the first difference;
+-- with tex, it compares only the TeX output and warnings, for a change that
+-- reshapes the raw blocks on purpose; loose also ignores blank lines, which
+-- TeX treats alike, to find the changes in content.
 -- make parser-diff runs both against the bundle at PARSER_BASE.
 
 package.path = "./?.lua;" .. package.path
@@ -39,6 +42,18 @@ end
 if mode == "compare" then
 	local base, base_order = parse_record(assert(read(arg[2]), "no record " .. tostring(arg[2])))
 	local new = parse_record(assert(read(arg[3]), "no record " .. tostring(arg[3])))
+	if arg[4] == "tex" or arg[4] == "loose" then
+		for _, entries in ipairs({ base, new }) do
+			for name, body in pairs(entries) do
+				body = body:match("\1(.*)$") or body
+				if arg[4] == "loose" then
+					local count
+					repeat body, count = body:gsub("\n[ \t]*\n", "\n") until count == 0
+				end
+				entries[name] = body
+			end
+		end
+	end
 	local differing = 0
 	for _, name in ipairs(base_order) do
 		local before, after = base[name], new[name]
@@ -181,7 +196,7 @@ end
 
 local out = assert(io.open(arg[3], "wb"))
 for _, input in ipairs(inputs) do
-	out:write("\0", input.name, "\n", raw_blocks(input.source), "\n", render(input.source, input.name), "\n")
+	out:write("\0", input.name, "\n", raw_blocks(input.source), "\1", render(input.source, input.name), "\n")
 end
 out:close()
 print(("Recorded %d inputs with %s in %s"):format(#inputs, arg[2], arg[3]))

@@ -53,13 +53,15 @@ coverage-cli: teal-check
 # and the Markdown files in PARSER_DIFF_EXTRA (a directory, e.g. a thesis).
 PARSER_BASE ?= main
 PARSER_DIFF_EXTRA ?=
+# tex compares only TeX and warnings, loose also ignores blank lines.
+PARSER_DIFF_MODE ?=
 parser-diff: teal-check
 	@mkdir -p tests/tmp
 	@git show $(PARSER_BASE):mark2tex.lua > tests/tmp/parser-base.lua
 	@$(TEXLUA) tests/fuzz.lua --corpus tests/tmp/parser-diff-corpus 3000
 	@$(TEXLUA) tests/parser_diff.lua record tests/tmp/parser-base.lua tests/tmp/parser-base.record $(PARSER_DIFF_EXTRA)
 	@$(TEXLUA) tests/parser_diff.lua record mark2tex.lua tests/tmp/parser-new.record $(PARSER_DIFF_EXTRA)
-	@$(TEXLUA) tests/parser_diff.lua compare tests/tmp/parser-base.record tests/tmp/parser-new.record
+	@$(TEXLUA) tests/parser_diff.lua compare tests/tmp/parser-base.record tests/tmp/parser-new.record $(PARSER_DIFF_MODE)
 
 # Accept intended output changes into tests/golden/ (review the diff first).
 golden-update:
