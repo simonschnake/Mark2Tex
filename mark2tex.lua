@@ -692,6 +692,7 @@ local divs = {}
 
 
 
+
 local annotations = { notes = "slide_note", footer = "slide_footer" }
 
 local function append_block(output, node)
@@ -728,7 +729,7 @@ end
 
 local function has_fence(blocks)
    for _, block in ipairs(blocks) do
-      if block.type == "div_fence" then return true end
+      if block.type == "div_fence" or (block.type == "header" and block.classes and #block.classes > 0) then return true end
    end
    return false
 end
@@ -766,6 +767,7 @@ instructor = instructor == true, student = not instructor, }
       return marker
    end
    local previous_fence_end
+   local hidden_level
 
    local function warn(message, at_line, at_column)
       local warning = { category = "div-fence", message = message,
@@ -801,7 +803,13 @@ line = at_line, column = at_column, }
    for _, block in ipairs(ast) do
       local parent = stack[#stack]
       if block.type ~= "div_fence" then
-         if (not parent or (parent.visible and not parent.annotation)) and select_children(block) then
+         if block.type == "header" and (not hidden_level or block.level <= hidden_level) then
+            hidden_level = nil
+            for _, class in ipairs(block.classes or {}) do
+               if enabled[class] == false then hidden_level = block.level end
+            end
+         end
+         if not hidden_level and (not parent or (parent.visible and not parent.annotation)) and select_children(block) then
             append_block(output, block)
          end
       else
@@ -817,6 +825,7 @@ line = at_line, column = at_column, }
                warn("expected " .. parent.length .. " closing colons, found " .. node.length, node.line, node.column)
             end
             stack[#stack] = nil
+            hidden_level = parent.outer_hidden_level
             if parent.visible and parent.layout == "columns" then
                if #parent.columns < 2 then fail("columns needs at least two visible column blocks", parent.line) end
                if slides then
@@ -849,7 +858,9 @@ line = at_line, column = at_column, }
                warn("inner div fence should be longer than its enclosing fence", node.line, node.column)
             end
             node.annotation = parent and parent.annotation
-            node.visible = not parent or parent.visible
+            node.outer_hidden_level = hidden_level
+            node.visible = not hidden_level and (not parent or parent.visible)
+            hidden_level = nil
             for _, class in ipairs(classes(node.attributes)) do
                if enabled[class] == false then node.visible = false end
 
@@ -1325,6 +1336,7 @@ end
 function lecture.structure(ast, config)
    local output = { comments = ast.comments }
    local body = {}
+   local title_id
    local title = nil
    local has_content, pending_pause = false, false
 
@@ -1339,11 +1351,11 @@ function lecture.structure(ast, config)
             output[#output + 1] = annotations
          end
       elseif title or has_content then
-         local frame = { type = "slide_frame", content = body, title = title,
+         local frame = { type = "slide_frame", content = body, title = title, id = title_id,
 footer = footer, notes = notes, }
          output[#output + 1] = frame
       end
-      body, title, footer, notes = {}, nil, nil, {}
+      body, title, title_id, footer, notes = {}, nil, nil, nil, {}
       has_content, pending_pause, section_only = false, false, false
    end
 
@@ -1361,7 +1373,7 @@ footer = footer, notes = notes, }
          notes[#notes + 1] = node.title
       elseif node.type == "header" and not node.indented and node.level <= config.slide_level then
          finish()
-         title = node.content
+         title, title_id = node.content, node.id
          if handout then output[#output + 1] = node end
          section_only = node.level < config.slide_level and not (h1 and config.h1 == "frame")
       elseif node.type == "slide_break" then
@@ -1387,7 +1399,7 @@ footer = footer, notes = notes, }
          end
          local block = node
          if node.type == "header" then
-            local subheading = { type = "slide_subheading", content = node.content }
+            local subheading = { type = "slide_subheading", id = node.id, content = node.content }
             block = subheading
          end
          body[#body + 1] = block
@@ -2310,6 +2322,11 @@ package.preload["mark2tex.nodes"] = function(...)
 
 
 
+
+
+
+
+
 local nodes = {}
 
 
@@ -2399,7 +2416,25 @@ function nodes.link(destination, content, title, kind)
 end
 
 function nodes.header(level, content)
-   return { type = "header", level = level, content = content }
+   local header = { type = "header", level = level, content = content }
+   local title, attributes = content:match("^(.-)%s+{([^{}]+)}%s*$")
+   if not title or not title:find("%S") then return header end
+   local id
+   local classes = {}
+   for token in attributes:gmatch("%S+") do
+      local prefix, name = token:match("^([#.])([%w][%w_:.-]*)$")
+      if prefix == "#" and not id then
+         id = name
+      elseif prefix == "." then
+         classes[#classes + 1] = name
+      else
+         return header
+      end
+   end
+   if id or #classes > 0 then
+      header.content, header.id, header.classes = title, id, classes
+   end
+   return header
 end
 
 function nodes.horizontal_rule()
@@ -2607,7 +2642,7 @@ add_inline_nodes = function(ast, warnings, context, disabled)
          local parsed = { type = "table", headers = headers, alignments = element.alignments, rows = rows }
          block = parsed
       elseif element.type == "header" then
-         local parsed = { type = "header", level = element.level, indented = element.indented,
+         local parsed = { type = "header", level = element.level, indented = element.indented, id = element.id,
 content = parse_content(element.content, nil, true), }
          block = parsed
       elseif element.type == "list" then
@@ -4255,10 +4290,12 @@ local function write_header(ast, out, config)
    emit(out, "\n\\", config.header[level], "{")
    walk_nodes(ast.content, out, config)
    emit(out, "}")
+   if ast.id then emit(out, "\\label{", ast.id, "}") end
 end
 
 local function write_slide_frame(ast, out, config)
    local options = has_verbatim(ast.content) and "t,fragile" or "t"
+   if ast.id then options = options .. ",label=" .. ast.id end
    emit(out, "\n\\begin{frame}[", options, "]\n")
    if ast.title then
       emit(out, "\\frametitle{")
@@ -4281,7 +4318,9 @@ end
 local function write_slide_subheading(ast, out, config)
    emit(out, "\n\\par\\medskip\\noindent\\textbf{")
    walk_nodes(ast.content, out, config)
-   emit(out, "}\\par\n")
+   emit(out, "}")
+   if ast.id then emit(out, "\\phantomsection\\label{", ast.id, "}") end
+   emit(out, "\\par\n")
 end
 
 local function write_lecture_annotations(ast, out)

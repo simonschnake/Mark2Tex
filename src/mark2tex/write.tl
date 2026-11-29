@@ -220,10 +220,12 @@ local function write_header(ast: nodes.Header, out: Buffer, config: Config)
 	emit(out, "\n\\", config.header[level], "{")
 	walk_nodes(ast.content, out, config)
 	emit(out, "}")
+	if ast.id then emit(out, "\\label{", ast.id, "}") end
 end
 
 local function write_slide_frame(ast: nodes.SlideFrame, out: Buffer, config: Config)
 	local options = has_verbatim(ast.content) and "t,fragile" or "t"
+	if ast.id then options = options .. ",label=" .. ast.id end
 	emit(out, "\n\\begin{frame}[", options, "]\n")
 	if ast.title then
 		emit(out, "\\frametitle{")
@@ -246,7 +248,9 @@ end
 local function write_slide_subheading(ast: nodes.SlideSubheading, out: Buffer, config: Config)
 	emit(out, "\n\\par\\medskip\\noindent\\textbf{")
 	walk_nodes(ast.content, out, config)
-	emit(out, "}\\par\n")
+	emit(out, "}")
+	if ast.id then emit(out, "\\phantomsection\\label{", ast.id, "}") end
+	emit(out, "\\par\n")
 end
 
 local function write_lecture_annotations(ast: nodes.LectureAnnotations, out: Buffer)

@@ -144,6 +144,8 @@ end
 --------------------
 
 local record RawHeader is NodeBase where self.type == "header"
+	id: string
+	classes: {string}
 	level: integer
 	content: string
 	indented: boolean
@@ -217,6 +219,7 @@ local record Paragraph is NodeBase where self.type == "paragraph"
 end
 
 local record Header is NodeBase where self.type == "header"
+	id: string
 	level: integer
 	content: {Inline}
 	indented: boolean
@@ -244,6 +247,7 @@ end
 
 -- Lecture structure (lecture.structure).
 local record SlideFrame is NodeBase where self.type == "slide_frame"
+	id: string
 	content: {Block}
 	title: {Inline}
 	footer: string
@@ -259,6 +263,7 @@ local record SlideParagraph is NodeBase where self.type == "slide_paragraph"
 end
 
 local record SlideSubheading is NodeBase where self.type == "slide_subheading"
+	id: string
 	content: {Inline}
 end
 
@@ -372,7 +377,25 @@ function nodes.link(destination: string, content: {Inline}, title?: string, kind
 end
 
 function nodes.header(level: integer, content: string): RawHeader
-	return { type = "header", level = level, content = content }
+	local header: RawHeader = { type = "header", level = level, content = content }
+	local title, attributes = content:match("^(.-)%s+{([^{}]+)}%s*$")
+	if not title or not title:find("%S") then return header end
+	local id: string
+	local classes: {string} = {}
+	for token in attributes:gmatch("%S+") do
+		local prefix, name = token:match("^([#.])([%w][%w_:.-]*)$")
+		if prefix == "#" and not id then
+			id = name
+		elseif prefix == "." then
+			classes[#classes + 1] = name
+		else
+			return header
+		end
+	end
+	if id or #classes > 0 then
+		header.content, header.id, header.classes = title, id, classes
+	end
+	return header
 end
 
 function nodes.horizontal_rule(): HorizontalRule

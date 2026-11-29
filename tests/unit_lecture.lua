@@ -20,6 +20,37 @@ local function count(text, pattern)
 end
 
 return function(assertions)
+	function test_heading_ids_and_section_visibility()
+		local markdown = [[Start {#start}
+=====
+
+## Private {#private .slides .instructor}
+
+### Detail {#detail}
+
+Hidden body.
+
+::: student
+## Nested
+:::
+
+## Public {#public}
+
+[Start](#start)]]
+		for _, profile in ipairs({ "standard", "handout", "slides" }) do
+			local output = render(markdown, profile ~= "standard" and profile or nil)
+			assert(not output:find("Private", 1, true))
+			assert(not output:find("Hidden body", 1, true))
+			assert(output:find("Public", 1, true))
+			assert(output:find(profile == "slides" and "label=public" or "\\label{public}", 1, true))
+			assert(output:find(profile == "slides" and "label=start" or "\\label{start}", 1, true))
+		end
+		local slides = render(markdown, "slides", "dozent", { slide_level = 2 })
+		assert(slides:find("label=private", 1, true))
+		assert(slides:find("\\label{detail}", 1, true))
+		assert(slides:find("Hidden body", 1, true))
+		assert(not slides:find("Nested", 1, true))
+	end
 	-- A paragraph of nothing but a comment makes no slide of its own.
 	function test_a_comment_before_the_first_heading_makes_no_slide()
 		local slides = render("<!-- note -->\n\n## Slide\n\nText\n", "slides")

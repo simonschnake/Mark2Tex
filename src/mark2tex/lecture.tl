@@ -32,6 +32,7 @@ end
 function lecture.structure(ast: Document, config: Config): Document
 	local output: Document = { comments = ast.comments }
 	local body: {Block} = {}
+	local title_id: string
 	local title: {Inline} = nil
 	local has_content, pending_pause = false, false
 
@@ -46,11 +47,11 @@ function lecture.structure(ast: Document, config: Config): Document
 				output[#output + 1] = annotations
 			end
 		elseif title or has_content then
-			local frame: nodes.SlideFrame = { type = "slide_frame", content = body, title = title,
+			local frame: nodes.SlideFrame = { type = "slide_frame", content = body, title = title, id = title_id,
 				footer = footer, notes = notes }
 			output[#output + 1] = frame
 		end
-		body, title, footer, notes = {}, nil, nil, {}
+		body, title, title_id, footer, notes = {}, nil, nil, nil, {}
 		has_content, pending_pause, section_only = false, false, false
 	end
 
@@ -68,7 +69,7 @@ function lecture.structure(ast: Document, config: Config): Document
 			notes[#notes + 1] = node.title
 		elseif node is nodes.Header and not node.indented and node.level <= config.slide_level then
 			finish()
-			title = node.content
+			title, title_id = node.content, node.id
 			if handout then output[#output + 1] = node end
 			section_only = node.level < config.slide_level and not (h1 and config.h1 == "frame")
 		elseif node is nodes.SlideBreak then
@@ -94,7 +95,7 @@ function lecture.structure(ast: Document, config: Config): Document
 			end
 			local block: Block = node
 			if node is nodes.Header then
-				local subheading: nodes.SlideSubheading = { type = "slide_subheading", content = node.content }
+				local subheading: nodes.SlideSubheading = { type = "slide_subheading", id = node.id, content = node.content }
 				block = subheading
 			end
 			body[#body + 1] = block

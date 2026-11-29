@@ -42,6 +42,7 @@ local record Fence
 	layout: string
 	columns: {nodes.Latex}
 	caption: boolean
+	outer_hidden_level: integer
 end
 
 local annotations: {string: AnnotationKind} = { notes = "slide_note", footer = "slide_footer" }
@@ -80,7 +81,7 @@ end
 
 local function has_fence(blocks: {RawBlock}): boolean
 	for _, block in ipairs(blocks) do
-		if block is nodes.DivFence then return true end
+		if block is nodes.DivFence or (block is nodes.RawHeader and block.classes and #block.classes > 0) then return true end
 	end
 	return false
 end
@@ -118,6 +119,7 @@ function divs.select(
 		return marker
 	end
 	local previous_fence_end: integer
+	local hidden_level: integer
 
 	local function warn(message: string, at_line: integer, at_column: integer)
 		local warning: Warning = { category = "div-fence", message = message,
@@ -153,7 +155,13 @@ function divs.select(
 	for _, block in ipairs(ast) do
 		local parent = stack[#stack]
 		if block.type ~= "div_fence" then
-			if (not parent or (parent.visible and not parent.annotation)) and select_children(block) then
+			if block is nodes.RawHeader and (not hidden_level or block.level <= hidden_level) then
+				hidden_level = nil
+				for _, class in ipairs(block.classes or {}) do
+					if enabled[class] == false then hidden_level = block.level end
+				end
+			end
+			if not hidden_level and (not parent or (parent.visible and not parent.annotation)) and select_children(block) then
 				append_block(output, block)
 			end
 		else
@@ -169,6 +177,7 @@ function divs.select(
 					warn("expected " .. parent.length .. " closing colons, found " .. node.length, node.line, node.column)
 				end
 				stack[#stack] = nil
+				hidden_level = parent.outer_hidden_level
 				if parent.visible and parent.layout == "columns" then
 					if #parent.columns < 2 then fail("columns needs at least two visible column blocks", parent.line) end
 					if slides then
@@ -201,7 +210,9 @@ function divs.select(
 					warn("inner div fence should be longer than its enclosing fence", node.line, node.column)
 				end
 				node.annotation = parent and parent.annotation
-				node.visible = not parent or parent.visible
+				node.outer_hidden_level = hidden_level
+				node.visible = not hidden_level and (not parent or parent.visible)
+				hidden_level = nil
 				for _, class in ipairs(classes(node.attributes)) do
 					if enabled[class] == false then node.visible = false end
 					-- Notes and footers belong to a slide, which lists and quotes are inside.

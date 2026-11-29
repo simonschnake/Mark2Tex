@@ -742,6 +742,25 @@ are parsed but do not appear in the output. URI spaces become `%20`; local file
 paths retain their spaces. A target beginning with `#` refers to an existing
 LaTeX label through `\hyperref`.
 
+Give a heading an explicit link target with a trailing Pandoc-style ID:
+
+```md
+See [Grundsätze der Anwendung](#grundsaetze-der-anwendung).
+
+## Grundsätze der Anwendung {#grundsaetze-der-anwendung}
+
+## Instructor example {#example .slides .instructor}
+```
+
+The visibility classes `.slides`, `.script`, `.instructor`, and `.student`
+use the same conditions as fenced divs. All listed conditions must match.
+They select the heading and its content through the next heading of equal
+or higher rank (exclusive), within the same div, list item, or blockquote.
+IDs and classes also work on supported setext headings. Use an explicit
+ID beginning with an ASCII letter or digit and continuing with letters,
+digits, underscores, periods, colons or hyphens. Choose a unique ID and
+ensure the target is visible in each edition that includes the link.
+
 Reference links use a definition on its own line, anywhere in the file
 (including blockquotes and footnotes):
 
