@@ -30,7 +30,7 @@ jobs:
         run: make test teal-check LUA=texlua FUZZ_JOBS=4
 
       - name: Check line coverage of the Teal modules
-        run: make coverage
+        run: make coverage LUA=texlua
 
       - name: Run extended fuzzing
         if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
@@ -50,7 +50,7 @@ jobs:
 
       - name: Test the texlua CLI and check its line coverage
         if: github.event_name != 'schedule'
-        run: make coverage-cli
+        run: make coverage-cli LUA=texlua
 
       - name: Test the CLI installed from the TeX Live archive
         if: github.event_name != 'schedule'
