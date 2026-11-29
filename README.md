@@ -328,6 +328,10 @@ builds each format with its file (`stix` is the built-in layout), adds
 leaves open, with the same keys and values as the front matter. The command
 line comes first, then the document's front matter, then the template.
 Relative paths in `template.yaml` are relative to its folder.
+Paths may use environment variables as `$NAME` or `${NAME}`. A search folder
+under an unset variable is left out, so a template can point to a checkout
+where one exists and rely on an installed TeX tree elsewhere:
+`texinputs: [${HOUSE_STYLE}/tex/latex//]`.
 `--template` also accepts the folder itself, and `mark2tex --templates` lists
 the standard templates with their descriptions.
 
