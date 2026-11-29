@@ -142,6 +142,11 @@ function comments.line_numbers(source, protected, tokens)
 end
 
 
+function comments.blank(text)
+   return not text:gsub("MARKTWOTEXCOMMENTX*%d+END", ""):find("%S")
+end
+
+
 
 function comments.starts_line(line)
    return line:match("^[ \t]*MARKTWOTEXCOMMENTX*%d+END") ~= nil
@@ -190,7 +195,7 @@ local core = {}
 
 
 
-local CACHE_VERSION = "v27"
+local CACHE_VERSION = "v28"
 
 local function copy_table(value)
    if type(value) ~= "table" then
@@ -1287,6 +1292,7 @@ end
 package.preload["mark2tex.lecture"] = function(...)
 	return assert(load([[
 
+local comments = require("mark2tex.comments")
 
 
 
@@ -1303,11 +1309,13 @@ local function slide_pause()
    return { type = "slide_pause" }
 end
 
+
+
 local function is_whitespace(node)
    if node.type == "blank" then return true end
    if node.type == "paragraph" then
       for _, inline in ipairs(node.content) do
-         if not (inline.type == "text") or inline.content:find("%S") then return false end
+         if not (inline.type == "text") or not comments.blank(inline.content) then return false end
       end
       return true
    end

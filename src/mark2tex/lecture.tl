@@ -1,4 +1,5 @@
 local type nodes = require("mark2tex.nodes")
+local comments = require("mark2tex.comments")
 local type Config = require("mark2tex.default_config")
 
 local type Inline = nodes.Inline
@@ -15,11 +16,13 @@ local function slide_pause(): nodes.SlidePause
 	return { type = "slide_pause" }
 end
 
+-- Blank lines, and paragraphs of nothing but spaces and comments, make no
+-- slide of their own.
 local function is_whitespace(node: Block): boolean
 	if node is nodes.Blank then return true end
 	if node is nodes.Paragraph then
 		for _, inline in ipairs(node.content) do
-			if not (inline is nodes.Text) or inline.content:find("%S") then return false end
+			if not (inline is nodes.Text) or not comments.blank(inline.content) then return false end
 		end
 		return true
 	end

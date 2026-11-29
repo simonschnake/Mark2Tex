@@ -86,6 +86,11 @@ function comments.line_numbers(source: string, protected: string, tokens: {Comme
 	return numbers
 end
 
+-- Whether text is blank once its comment placeholders are left out.
+function comments.blank(text: string): boolean
+	return not text:gsub("MARKTWOTEXCOMMENTX*%d+END", ""):find("%S")
+end
+
 -- Whether a line of protected source starts with a comment placeholder.
 -- Such a line starts a block, as an HTML comment does in CommonMark.
 function comments.starts_line(line: string): boolean
