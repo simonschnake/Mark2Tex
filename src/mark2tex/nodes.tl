@@ -78,7 +78,7 @@ local record Literal is NodeBase where self.type == "literal"
 	content: string
 end
 
--- A paragraph, or a run of inlines kept together (e.g. a rejected footnote).
+-- A run of inlines kept together, e.g. a rejected footnote.
 local record Other is NodeBase where self.type == "other"
 	content: {Inline}
 end
@@ -132,6 +132,11 @@ local record SlideFooter is NodeBase where self.type == "slide_footer"
 	title: string
 end
 
+-- Blank lines between blocks, kept for the spacing of the output.
+local record Blank is NodeBase where self.type == "blank"
+	content: string
+end
+
 --------------------
 -- Raw blocks (before inline parsing)
 --------------------
@@ -157,7 +162,9 @@ local record RawList is NodeBase where self.type == "list"
 	content: {RawListItem}
 end
 
-local record RawOther is NodeBase where self.type == "other"
+-- A paragraph's source: its lines, the blank lines before them and the
+-- newline after the last one.
+local record RawParagraph is NodeBase where self.type == "paragraph"
 	content: string
 end
 
@@ -195,13 +202,17 @@ local record DivFence is NodeBase where self.type == "div_fence"
 	column: integer
 end
 
-local type RawBlock = RawHeader | RawList | RawOther | RawBlockquote
+local type RawBlock = RawHeader | RawList | RawParagraph | Blank | RawBlockquote
 	| RawTable | FootnoteDefinition | LinkDefinition | DivFence | HorizontalRule | Latex | Code
 	| DisplayMath | Image | SlideBreak | SlidePause | SlideNote | SlideFooter
 
 --------------------
 -- Parsed blocks
 --------------------
+
+local record Paragraph is NodeBase where self.type == "paragraph"
+	content: {Inline}
+end
 
 local record Header is NodeBase where self.type == "header"
 	level: integer
@@ -249,7 +260,7 @@ local record SlideSubheading is NodeBase where self.type == "slide_subheading"
 	content: {Inline}
 end
 
-local type Block = Header | List | ListItem | Other | Blockquote | Table
+local type Block = Header | List | ListItem | Paragraph | Blank | Blockquote | Table
 	| HorizontalRule | Latex | Code | DisplayMath | Image | SlideBreak
 	| SlidePause | SlideNote | SlideFooter | SlideFrame | LectureAnnotations
 	| SlideParagraph | SlideSubheading
@@ -302,17 +313,19 @@ local record nodes
 	type SlidePause = SlidePause
 	type SlideNote = SlideNote
 	type SlideFooter = SlideFooter
+	type Blank = Blank
 
 	type RawHeader = RawHeader
 	type RawList = RawList
 	type RawListItem = RawListItem
-	type RawOther = RawOther
+	type RawParagraph = RawParagraph
 	type RawBlockquote = RawBlockquote
 	type RawTable = RawTable
 	type FootnoteDefinition = FootnoteDefinition
 	type LinkDefinition = LinkDefinition
 	type DivFence = DivFence
 
+	type Paragraph = Paragraph
 	type Header = Header
 	type List = List
 	type ListItem = ListItem
@@ -387,9 +400,16 @@ function nodes.table(headers: {string}, alignments: {string}, rows: {{string}}):
 	return { type = "table", headers = headers, alignments = alignments, rows = rows }
 end
 
--- An unparsed paragraph.
-function nodes.raw_other(content: string): RawOther
-	return { type = "other", content = content }
+function nodes.raw_paragraph(content: string): RawParagraph
+	return { type = "paragraph", content = content }
+end
+
+function nodes.paragraph(content: {Inline}): Paragraph
+	return { type = "paragraph", content = content }
+end
+
+function nodes.blank(content: string): Blank
+	return { type = "blank", content = content }
 end
 
 function nodes.other(content: {Inline}): Other

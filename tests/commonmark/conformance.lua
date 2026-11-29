@@ -176,7 +176,9 @@ blocks_canonical = function(blocks, in_item)
 			out[#out + 1] = "</" .. tag .. ">"
 		elseif kind == "header" then
 			out[#out + 1] = "<h" .. node.level .. ">" .. inline_canonical(node.content) .. "</h" .. node.level .. ">"
-		elseif kind == "other" then
+		elseif kind == "blank" then
+			-- Blank lines between blocks have no HTML.
+		elseif kind == "paragraph" then
 			-- The expected HTML turns paragraphs inside items into spaces.
 			local text = paragraphs(inline_canonical(node.content))
 			out[#out + 1] = in_item and text:gsub("</?p>", " ") or text

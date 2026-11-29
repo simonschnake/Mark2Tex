@@ -52,15 +52,14 @@ local function append_block(output: {RawBlock}, node: RawBlock)
 	-- remain one list.
 	if node is nodes.RawList then
 		local before = previous
-		if before and before is nodes.RawOther and not before.content:find("%S") then before = output[#output - 1] end
+		if before and before is nodes.Blank then before = output[#output - 1] end
 		if before and before is nodes.RawList and before.kind == node.kind then
 			for _, item in ipairs(node.content) do before.content[#before.content + 1] = item end
 			if before ~= previous then output[#output] = nil end
 			return
 		end
 	end
-	if previous and previous is nodes.RawOther and node is nodes.RawOther
-		and previous.content:find("%S") and node.content:find("%S") then
+	if previous and previous is nodes.RawParagraph and node is nodes.RawParagraph then
 		local gap = previous.content:match("%s*$") .. node.content:match("^%s*")
 		local _, newlines = gap:gsub("\n", "")
 		if newlines < 2 then node.content = string.rep("\n", 2 - newlines) .. node.content end
@@ -88,7 +87,7 @@ end
 
 local function is_empty(blocks: {RawBlock}): boolean
 	for _, block in ipairs(blocks) do
-		if not (block is nodes.RawOther) or block.content:find("%S") then return false end
+		if not (block is nodes.Blank) then return false end
 	end
 	return true
 end

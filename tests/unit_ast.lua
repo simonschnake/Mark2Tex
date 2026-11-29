@@ -41,9 +41,9 @@ return function(luaunit)
 	function test_block_parser_supports_horizontal_rules()
 		local ast = parse_blocks("\nBefore\n\n  ---  \n\nAfter")
 
-		helpers.assert_node(luaunit, ast[1], "other")
+		helpers.assert_node(luaunit, ast[1], "paragraph")
 		helpers.assert_node(luaunit, ast[2], "horizontal_rule")
-		helpers.assert_node(luaunit, ast[3], "other")
+		helpers.assert_node(luaunit, ast[3], "paragraph")
 	end
 
 	function test_horizontal_rule_is_not_inline_text()
@@ -142,7 +142,7 @@ return function(luaunit)
 	function test_block_parser_keeps_unclosed_code_fence_as_text()
 		local ast = parse_blocks("\n```lua\nprint(1)\n")
 
-		helpers.assert_node(luaunit, ast[1], "other")
+		helpers.assert_node(luaunit, ast[1], "paragraph")
 		luaunit.assertEquals(#ast, 1)
 		luaunit.assertEquals(ast[1].content, "\n```lua\nprint(1)\n")
 	end
@@ -153,7 +153,7 @@ return function(luaunit)
 a = b
 ]])
 
-		helpers.assert_node(luaunit, ast[1], "other")
+		helpers.assert_node(luaunit, ast[1], "paragraph")
 		luaunit.assertEquals(#ast, 1)
 		luaunit.assertEquals(ast[1].content, "\\begin{align}\na = b\n")
 	end
@@ -167,9 +167,9 @@ Paragraph before
 Paragraph after
 ]])
 
-		helpers.assert_node(luaunit, ast[1], "other")
+		helpers.assert_node(luaunit, ast[1], "paragraph")
 		helpers.assert_node(luaunit, ast[2], "list")
-		helpers.assert_node(luaunit, ast[3], "other")
+		helpers.assert_node(luaunit, ast[3], "paragraph")
 		luaunit.assertEquals(helpers.strip_newlines_at_start_and_end(ast[1].content), "Paragraph before")
 		luaunit.assertEquals(ast[2].kind, "bullet")
 		luaunit.assertEquals(#ast[2].content, 1)
@@ -198,7 +198,7 @@ Paragraph after
 		luaunit.assertEquals(#ast[1].content, 1)
 		local parent = ast[1].content[1]
 		helpers.assert_node(luaunit, parent, "list_item")
-		helpers.assert_node(luaunit, parent.content[1], "other")
+		helpers.assert_node(luaunit, parent.content[1], "paragraph")
 		luaunit.assertEquals(parent.content[1].content[1].content, "\nParent")
 
 		local child_list = parent.content[2]
@@ -207,7 +207,7 @@ Paragraph after
 		helpers.assert_node(luaunit, child.content[1].content[2], "verbatim")
 		luaunit.assertEquals(child.content[1].content[2].content, "code")
 		-- The blank line ends the nested list, not the item.
-		helpers.assert_node(luaunit, parent.content[3], "other")
+		helpers.assert_node(luaunit, parent.content[3], "paragraph")
 		luaunit.assertEquals(helpers.strip_newlines_at_start_and_end(parent.content[3].content[1].content), "Second paragraph")
 	end
 
@@ -297,7 +297,7 @@ Paragraph after
 		local expected = "*open only\nThis has `unterminated\nThis has $unterminated\nText with [@missing"
 		local actual = helpers.strip_newlines_at_start_and_end(ast[1].content[1].content)
 
-		helpers.assert_node(luaunit, ast[1], "other")
+		helpers.assert_node(luaunit, ast[1], "paragraph")
 		luaunit.assertEquals(#ast[1].content, 1)
 		helpers.assert_node(luaunit, ast[1].content[1], "text")
 		luaunit.assertEquals(actual, expected)
@@ -333,13 +333,13 @@ Trailing text
 
 		luaunit.assertEquals(#ast, 8)
 		luaunit.assertEquals(ast[1].type, "header")
-		luaunit.assertEquals(ast[2].type, "other")
+		luaunit.assertEquals(ast[2].type, "paragraph")
 		luaunit.assertEquals(ast[3].type, "code")
-		luaunit.assertEquals(ast[4].type, "other")
+		luaunit.assertEquals(ast[4].type, "blank")
 		luaunit.assertEquals(ast[5].type, "latex")
-		luaunit.assertEquals(ast[6].type, "other")
+		luaunit.assertEquals(ast[6].type, "blank")
 		luaunit.assertEquals(ast[7].type, "list")
-		luaunit.assertEquals(ast[8].type, "other")
+		luaunit.assertEquals(ast[8].type, "paragraph")
 
 		luaunit.assertEquals(ast[1].content[1].content, "Heading with ")
 		helpers.assert_node(luaunit, ast[1].content[2], "italic")

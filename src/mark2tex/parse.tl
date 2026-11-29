@@ -81,7 +81,7 @@ add_inline_nodes = function(ast: {RawBlock}, warnings: {Issue}, context: InlineC
 		local block: Block
 		if element is nodes.Code and disabled then
 			-- verbatim environments cannot occur inside a \footnote argument.
-			block = nodes.other({ nodes.text("\n"), nodes.verbatim(element.content) })
+			block = nodes.paragraph({ nodes.text("\n"), nodes.verbatim(element.content) })
 		elseif element is nodes.RawBlockquote then
 			local parsed: nodes.Blockquote = { type = "blockquote", content = add_inline_nodes(element.blocks, warnings, context, disabled) }
 			block = parsed
@@ -111,8 +111,8 @@ add_inline_nodes = function(ast: {RawBlock}, warnings: {Issue}, context: InlineC
 			end
 			local parsed: nodes.List = { type = "list", kind = element.kind, start = element.start, content = items }
 			block = parsed
-		elseif element is nodes.RawOther then
-			block = nodes.other(parse_content(element.content))
+		elseif element is nodes.RawParagraph then
+			block = nodes.paragraph(parse_content(element.content))
 		else
 			-- The remaining raw blocks have no inline content and are shared with
 			-- the parsed stage. Footnote definitions and div fences never get here.
@@ -145,7 +145,7 @@ local function collect_definitions(ast: {RawBlock}, context: InlineContext, warn
 			end
 		else
 			if element is nodes.FootnoteDefinition then
-				element = nodes.raw_other("[^" .. element.identifier .. "]: " .. element.content)
+				element = nodes.raw_paragraph("[^" .. element.identifier .. "]: " .. element.content)
 			elseif element is nodes.RawBlockquote then
 				-- parse_blocks read a container's blocks along with it.
 				element.blocks = collect_definitions(element.blocks or parse_blocks(normalize_input(element.content), false, true),

@@ -5,7 +5,8 @@ elements:
 - latex environment
 - list
 - code
-- other
+- paragraph, blank
+- other (an inline group)
 - citation
 - verbatim
 - inline_math
@@ -275,6 +276,10 @@ local function write_other(ast: nodes.Other, out: Buffer, config: Config)
 	walk_nodes(ast.content, out, config)
 end
 
+local function write_paragraph(ast: nodes.Paragraph, out: Buffer, config: Config)
+	walk_nodes(ast.content, out, config)
+end
+
 local function write_paren_citation(ast: nodes.ParenCitation, out: Buffer, config: Config)
 	emit(out, "\\", config.paren_citation)
 	if ast.locator then emit(out, "[", ast.locator, "]") end
@@ -364,6 +369,10 @@ local WRITERS: {string: Handler} = {
 	blockquote = write_blockquote as Handler,
 	table = write_table as Handler,
 	other = write_other as Handler,
+	paragraph = write_paragraph as Handler,
+	blank = function(ast: Any, out: Buffer)
+		emit(out, (ast as nodes.Blank).content)
+	end,
 	paren_citation = write_paren_citation as Handler,
 	link = write_link as Handler,
 	footnote = write_footnote as Handler,

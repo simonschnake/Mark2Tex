@@ -695,15 +695,14 @@ local function append_block(output, node)
 
    if node.type == "list" then
       local before = previous
-      if before and before.type == "other" and not before.content:find("%S") then before = output[#output - 1] end
+      if before and before.type == "blank" then before = output[#output - 1] end
       if before and before.type == "list" and before.kind == node.kind then
          for _, item in ipairs(node.content) do before.content[#before.content + 1] = item end
          if before ~= previous then output[#output] = nil end
          return
       end
    end
-   if previous and previous.type == "other" and node.type == "other" and
-      previous.content:find("%S") and node.content:find("%S") then
+   if previous and previous.type == "paragraph" and node.type == "paragraph" then
       local gap = previous.content:match("%s*$") .. node.content:match("^%s*")
       local _, newlines = gap:gsub("\n", "")
       if newlines < 2 then node.content = string.rep("\n", 2 - newlines) .. node.content end
@@ -731,7 +730,7 @@ end
 
 local function is_empty(blocks)
    for _, block in ipairs(blocks) do
-      if not (block.type == "other") or block.content:find("%S") then return false end
+      if not (block.type == "blank") then return false end
    end
    return true
 end
@@ -1285,7 +1284,8 @@ local function slide_pause()
 end
 
 local function is_whitespace(node)
-   if node.type == "other" then
+   if node.type == "blank" then return true end
+   if node.type == "paragraph" then
       for _, inline in ipairs(node.content) do
          if not (inline.type == "text") or inline.content:find("%S") then return false end
       end
@@ -2269,7 +2269,20 @@ package.preload["mark2tex.nodes"] = function(...)
 
 
 
+
+
+
+
+
+
+
+
+
+
+
 local nodes = {}
+
+
 
 
 
@@ -2386,9 +2399,16 @@ function nodes.table(headers, alignments, rows)
    return { type = "table", headers = headers, alignments = alignments, rows = rows }
 end
 
+function nodes.raw_paragraph(content)
+   return { type = "paragraph", content = content }
+end
 
-function nodes.raw_other(content)
-   return { type = "other", content = content }
+function nodes.paragraph(content)
+   return { type = "paragraph", content = content }
+end
+
+function nodes.blank(content)
+   return { type = "blank", content = content }
 end
 
 function nodes.other(content)
@@ -2536,7 +2556,7 @@ add_inline_nodes = function(ast, warnings, context, disabled)
       local block
       if element.type == "code" and disabled then
 
-         block = nodes.other({ nodes.text("\n"), nodes.verbatim(element.content) })
+         block = nodes.paragraph({ nodes.text("\n"), nodes.verbatim(element.content) })
       elseif element.type == "blockquote" then
          local parsed = { type = "blockquote", content = add_inline_nodes(element.blocks, warnings, context, disabled) }
          block = parsed
@@ -2566,8 +2586,8 @@ content = parse_content(element.content, nil, true), }
          end
          local parsed = { type = "list", kind = element.kind, start = element.start, content = items }
          block = parsed
-      elseif element.type == "other" then
-         block = nodes.other(parse_content(element.content))
+      elseif element.type == "paragraph" then
+         block = nodes.paragraph(parse_content(element.content))
       else
 
 
@@ -2600,7 +2620,7 @@ target = { destination = element.destination, title = element.title }, }
          end
       else
          if element.type == "footnote_definition" then
-            element = nodes.raw_other("[^" .. element.identifier .. "]: " .. element.content)
+            element = nodes.raw_paragraph("[^" .. element.identifier .. "]: " .. element.content)
          elseif element.type == "blockquote" then
 
             element.blocks = collect_definitions(element.blocks or parse_blocks(normalize_input(element.content), false, true),
@@ -2968,7 +2988,7 @@ local function ends_in_paragraph(text)
    local blocks = parse_content("\n" .. text, nil)
    context.probing = probing
    local last = blocks and blocks[#blocks]
-   if last.type == "other" then
+   if last.type == "paragraph" then
       return true
    elseif last.type == "list" then
       local item = last.content[#last.content]
@@ -3374,6 +3394,12 @@ end
 
 local setext_headings
 
+
+local function piece(text)
+   if text:find("%S") then return nodes.raw_paragraph(text) end
+   return nodes.blank(text)
+end
+
 local function add_paragraphs(blocks, text)
    local piece_start, previous_blank = 1, true
    local segment = 1
@@ -3385,21 +3411,21 @@ local function add_paragraphs(blocks, text)
 
 
       if is_blank and not previous_blank then
-         blocks[#blocks + 1] = nodes.raw_other(text:sub(piece_start, segment))
+         blocks[#blocks + 1] = piece(text:sub(piece_start, segment))
          piece_start = segment + 1
       end
       previous_blank = is_blank
       segment = next_segment
    end
-   if piece_start <= #text then blocks[#blocks + 1] = nodes.raw_other(text:sub(piece_start)) end
+   if piece_start <= #text then blocks[#blocks + 1] = piece(text:sub(piece_start)) end
 end
 
 
 local function add_text(blocks, text)
    local parts = {}
-   setext_headings(nodes.raw_other(text), parts)
+   setext_headings(nodes.raw_paragraph(text), parts)
    for _, part in ipairs(parts) do
-      if part.type == "other" then add_paragraphs(blocks, part.content) else blocks[#blocks + 1] = part end
+      if part.type == "paragraph" then add_paragraphs(blocks, part.content) else blocks[#blocks + 1] = part end
    end
 end
 
@@ -3455,7 +3481,7 @@ setext_headings = function(block, result)
       if indent and #indent <= 3 and paragraph_start then
 
          local before = content:sub(consumed, paragraph_start - 2)
-         if before:find("%S") then result[#result + 1] = nodes.raw_other(before) end
+         if before:find("%S") then result[#result + 1] = nodes.raw_paragraph(before) end
          local lines = {}
          for text in content:sub(paragraph_start, position - 2):gmatch("[^\n]+") do
             lines[#lines + 1] = text:match("^%s*(.-)%s*$")
@@ -3472,7 +3498,7 @@ setext_headings = function(block, result)
    if consumed == 1 then
       result[#result + 1] = block
    elseif consumed <= #content then
-      result[#result + 1] = nodes.raw_other(content:sub(consumed))
+      result[#result + 1] = nodes.raw_paragraph(content:sub(consumed))
    end
 end
 
@@ -3992,6 +4018,7 @@ package.preload["mark2tex.write"] = function(...)
 
 
 
+
 local comments = require("mark2tex.comments")
 local links = require("mark2tex.links")
 local nodes = require("mark2tex.nodes")
@@ -4251,6 +4278,10 @@ local function write_other(ast, out, config)
    walk_nodes(ast.content, out, config)
 end
 
+local function write_paragraph(ast, out, config)
+   walk_nodes(ast.content, out, config)
+end
+
 local function write_paren_citation(ast, out, config)
    emit(out, "\\", config.paren_citation)
    if ast.locator then emit(out, "[", ast.locator, "]") end
@@ -4340,6 +4371,10 @@ local WRITERS = {
    blockquote = write_blockquote,
    table = write_table,
    other = write_other,
+   paragraph = write_paragraph,
+   blank = function(ast, out)
+      emit(out, (ast).content)
+   end,
    paren_citation = write_paren_citation,
    link = write_link,
    footnote = write_footnote,

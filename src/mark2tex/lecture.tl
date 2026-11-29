@@ -16,7 +16,8 @@ local function slide_pause(): nodes.SlidePause
 end
 
 local function is_whitespace(node: Block): boolean
-	if node is nodes.Other then
+	if node is nodes.Blank then return true end
+	if node is nodes.Paragraph then
 		for _, inline in ipairs(node.content) do
 			if not (inline is nodes.Text) or inline.content:find("%S") then return false end
 		end

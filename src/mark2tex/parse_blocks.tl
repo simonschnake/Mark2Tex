@@ -288,7 +288,7 @@ local function ends_in_paragraph(text: string): boolean
 	local blocks = parse_content("\n" .. text, nil)
 	context.probing = probing
 	local last = blocks and blocks[#blocks]
-	if last is nodes.RawOther then
+	if last is nodes.RawParagraph then
 		return true
 	elseif last is nodes.RawList then
 		local item = last.content[#last.content]
@@ -692,7 +692,13 @@ end
 -- before), but inline constructs end with their paragraph, as in CommonMark.
 -- Set below: setext headings split paragraph text (before it is split into
 -- paragraphs, so they see the text as one).
-local setext_headings: function(nodes.RawOther, {RawBlock})
+local setext_headings: function(nodes.RawParagraph, {RawBlock})
+
+-- A piece of paragraph text: a paragraph, or blank lines only.
+local function piece(text: string): RawBlock
+	if text:find("%S") then return nodes.raw_paragraph(text) end
+	return nodes.blank(text)
+end
 
 local function add_paragraphs(blocks: {RawBlock}, text: string)
 	local piece_start, previous_blank = 1, true
@@ -705,21 +711,21 @@ local function add_paragraphs(blocks: {RawBlock}, text: string)
 		-- newline after its last line, so a backslash there stays a TeX control
 		-- space, as when paragraphs were one text.
 		if is_blank and not previous_blank then
-			blocks[#blocks + 1] = nodes.raw_other(text:sub(piece_start, segment))
+			blocks[#blocks + 1] = piece(text:sub(piece_start, segment))
 			piece_start = segment + 1
 		end
 		previous_blank = is_blank
 		segment = next_segment
 	end
-	if piece_start <= #text then blocks[#blocks + 1] = nodes.raw_other(text:sub(piece_start)) end
+	if piece_start <= #text then blocks[#blocks + 1] = piece(text:sub(piece_start)) end
 end
 
 -- Paragraph text up to the next block: setext headings, then paragraphs.
 local function add_text(blocks: {RawBlock}, text: string)
 	local parts: {RawBlock} = {}
-	setext_headings(nodes.raw_other(text), parts)
+	setext_headings(nodes.raw_paragraph(text), parts)
 	for _, part in ipairs(parts) do
-		if part is nodes.RawOther then add_paragraphs(blocks, part.content) else blocks[#blocks + 1] = part end
+		if part is nodes.RawParagraph then add_paragraphs(blocks, part.content) else blocks[#blocks + 1] = part end
 	end
 end
 
@@ -763,7 +769,7 @@ end
 -- A setext heading: paragraph lines underlined by a line of = signs (up to
 -- three spaces indented). The --- underline stays a horizontal rule, and a
 -- slide break in lecture profiles. Splits the paragraph text around it.
-setext_headings = function(block: nodes.RawOther, result: {RawBlock})
+setext_headings = function(block: nodes.RawParagraph, result: {RawBlock})
 	local content = block.content
 	local paragraph_start: integer -- first character of the current paragraph line run
 	local consumed = 1 -- content before this index has been emitted
@@ -775,7 +781,7 @@ setext_headings = function(block: nodes.RawOther, result: {RawBlock})
 		if indent and #indent <= 3 and paragraph_start then
 			-- Like an ATX heading, the heading owns the newline before it.
 			local before = content:sub(consumed, paragraph_start - 2)
-			if before:find("%S") then result[#result + 1] = nodes.raw_other(before) end
+			if before:find("%S") then result[#result + 1] = nodes.raw_paragraph(before) end
 			local lines: {string} = {}
 			for text in content:sub(paragraph_start, position - 2):gmatch("[^\n]+") do
 				lines[#lines + 1] = text:match("^%s*(.-)%s*$")
@@ -792,7 +798,7 @@ setext_headings = function(block: nodes.RawOther, result: {RawBlock})
 	if consumed == 1 then
 		result[#result + 1] = block
 	elseif consumed <= #content then
-		result[#result + 1] = nodes.raw_other(content:sub(consumed))
+		result[#result + 1] = nodes.raw_paragraph(content:sub(consumed))
 	end
 end
 

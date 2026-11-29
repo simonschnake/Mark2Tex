@@ -12,7 +12,7 @@ return function(luaunit)
 		local blocks = parse_blocks("\nFirst line\nsecond line\n\nNext paragraph\n\n\nLast\n")
 		local kinds = {}
 		for _, block in ipairs(blocks) do kinds[#kinds + 1] = block.type end
-		luaunit.assertEquals(table.concat(kinds, " "), "other other other")
+		luaunit.assertEquals(table.concat(kinds, " "), "paragraph paragraph paragraph")
 		luaunit.assertEquals(blocks[1].content, "\nFirst line\nsecond line\n")
 		-- Together they are the text again, so the output keeps its spacing.
 		local text = {}

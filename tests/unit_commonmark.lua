@@ -167,17 +167,17 @@ return function(unit)
 
 	function test_commonmark_setext_headings()
 		local blocks = parse_blocks("\nintro\n\nTitle\n  ===\nbody")
-		unit.assertEquals(types(blocks), "other header other")
+		unit.assertEquals(types(blocks), "paragraph header paragraph")
 		unit.assertEquals(blocks[2].level, 1)
 		unit.assertEquals(blocks[2].content, "Title")
 		-- Four spaces of indentation, a blank line, or other characters: no heading.
 		for _, source in ipairs({ "\nTitle\n    ===", "\nTitle\n=== x", "\n===" }) do
-			unit.assertEquals(types(parse_blocks(source)), "other")
+			unit.assertEquals(types(parse_blocks(source)), "paragraph")
 		end
 		-- After a blank line, === is a paragraph of its own.
-		unit.assertEquals(types(parse_blocks("\nTitle\n\n===")), "other other")
+		unit.assertEquals(types(parse_blocks("\nTitle\n\n===")), "paragraph paragraph")
 		-- --- under text stays a rule, as before.
-		unit.assertEquals(types(parse_blocks("\nTitle\n---")), "other horizontal_rule")
+		unit.assertEquals(types(parse_blocks("\nTitle\n---")), "paragraph horizontal_rule")
 	end
 
 	function test_commonmark_indented_fences_and_quotes()
@@ -186,7 +186,7 @@ return function(unit)
 		unit.assertEquals(helpers.transform("```\nx\n   ```"), "\\begin{verbatim}\nx\n\\end{verbatim}")
 		-- An empty fence is a code block too; a run on the opening line is no fence.
 		unit.assertEquals(helpers.transform("```\n```"), "\\begin{verbatim}\n\\end{verbatim}")
-		unit.assertEquals(parse("``` a ```")[1].type, "other")
+		unit.assertEquals(parse("``` a ```")[1].type, "paragraph")
 		-- An indented fence belongs to the list item; an unindented one ends the list.
 		unit.assertEquals(helpers.transform("- a\n  ```\n  x\n  ```\n- b"),
 			"\\begin{itemize}\n\\item a\n\\begin{verbatim}\nx\n\\end{verbatim}\n\\item b\n\\end{itemize}")
@@ -195,11 +195,11 @@ return function(unit)
 		-- An unclosed fence line stays item text.
 		unit.assertEquals(helpers.transform("- a\n  ```b"), "\\begin{itemize}\n\\item a\n```b\n\\end{itemize}")
 		-- Four spaces are no fence (no indented code blocks either).
-		unit.assertEquals(parse("    ```\n    x\n    ```")[1].type, "other")
+		unit.assertEquals(parse("    ```\n    x\n    ```")[1].type, "paragraph")
 		-- Comments inside an indented fence stay literal, as in every fence.
 		unit.assertEquals(helpers.transform("   ~~~\n   <!-- c -->\n   ~~~"), "\\begin{verbatim}\n<!-- c -->\n\\end{verbatim}")
 		unit.assertEquals(helpers.transform("   > quoted"), "\\begin{quote}\nquoted\n\\end{quote}")
-		unit.assertEquals(parse("    > not quoted")[1].type, "other")
+		unit.assertEquals(parse("    > not quoted")[1].type, "paragraph")
 	end
 
 	function test_commonmark_code_span_whitespace()
