@@ -1,6 +1,6 @@
 -- Compile a Markdown file to PDF with Mark2TeX, LuaLaTeX and latexmk.
 --
--- It replaced an earlier Python CLI; TEXLUA_CLI_PLAN.md records the migration.
+-- It replaced an earlier Python CLI.
 --
 -- Each output PDF gets a persistent build directory, so latexmk decides what
 -- is out of date. The Markdown is converted inside the LuaLaTeX run, which
