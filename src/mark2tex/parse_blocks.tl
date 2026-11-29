@@ -2,6 +2,7 @@ local lpeg = require("lpeg")
 local nodes = require("mark2tex.nodes")
 local links = require("mark2tex.links")
 local spans = require("mark2tex.spans")
+local comments = require("mark2tex.comments")
 
 local type RawBlock = nodes.RawBlock
 local type Pattern = lpeg.Pattern
@@ -150,10 +151,10 @@ grammar.display_math = newline
 -- Those lines, with the item's indentation removed (up to its content
 -- column, as in CommonMark), are parsed as blocks of their own (by parse,
 -- like blockquotes), so items hold paragraphs, code, quotes and nested
--- lists. Unlike CommonMark, a line without that indentation always ends the
--- item (no lazy continuation), a marker indented further than its item's
--- marker always nests, even short of the content column ("1. a" followed by
--- "  - b"), and any marker interrupts a paragraph.
+-- lists. A line without that indentation ends the item unless it is a lazy
+-- continuation (see below). Unlike CommonMark, a marker indented further
+-- than its item's marker always nests, even short of the content column
+-- ("1. a" followed by "  - b"), and any marker interrupts a paragraph.
 
 -- The width of a line's leading whitespace in columns (tabs stop every four
 -- columns) and the rest of the line.
@@ -245,6 +246,59 @@ local function blank(line: string): boolean
 	return not line:find("%S")
 end
 
+-- Set below, once the grammars exist: the block parse of a container's
+-- content, and whether a block element starts at a newline of a subject.
+local parse_content: function(string): {RawBlock}
+local starts_block: function(string, integer): boolean
+
+-- Whether text, a container's content so far, ends in a paragraph that one
+-- more line would continue: directly, or in the last item of a list or the
+-- content of a blockquote at its end, however deeply nested.
+local function ends_in_paragraph(text: string): boolean
+	if blank(text:match("([^\n]*)$")) then return false end
+	local blocks = parse_content("\n" .. text)
+	local last = blocks and blocks[#blocks]
+	if last is nodes.RawOther then
+		return true
+	elseif last is nodes.RawList then
+		local item = last.content[#last.content]
+		return item ~= nil and ends_in_paragraph(item.content)
+	elseif last is nodes.RawBlockquote then
+		return ends_in_paragraph(last.content)
+	end
+	return false
+end
+
+-- A lazy continuation line, as in CommonMark: the line at line_start lacks
+-- a container's indentation or > marker, but continues the paragraph the
+-- container's content ends in. A line that starts a block of its own (a
+-- marker, a heading, a fence, raw LaTeX, display math, ...) never is one;
+-- that is decided on the whole subject, as a fence or an environment spans
+-- several lines.
+--
+-- A lazy line is paragraph text itself, so once one is taken the container
+-- still ends in a paragraph: open caches that, so lazy lines do not parse
+-- the content again and again. A regular line keeps it only when it plainly
+-- continues the paragraph (see keep_open).
+local record LazyState
+	open: boolean
+end
+
+-- Whether a regular line appended to an open paragraph keeps it open: it
+-- starts with a letter and does not start a block. Anything else, which
+-- might open a fence, an environment or a table, is decided afresh.
+local function keep_open(state: LazyState, line: string)
+	if state.open and line:match("^[ \t]*[%a\128-\255]") and not starts_block("\n" .. line, 1) then return end
+	state.open = nil
+end
+
+local function lazy_continuation(subject: string, line_start: integer, lines: {string}, state: LazyState): boolean
+	local text = line_from(subject, line_start)
+	if blank(text) or comments.starts_line(text) or starts_block(subject, line_start - 1) then return false end
+	if state.open == nil then state.open = ends_in_paragraph(table.concat(lines, "\n")) end
+	return state.open
+end
+
 -- line_start is the first line of the list, after a newline. Returns the
 -- newline after its last non-blank line; trailing blank lines are not part
 -- of the list.
@@ -266,6 +320,7 @@ local function scan_list(subject: string, line_start: integer): integer | boolea
 		local lines = { marker.first }
 		local column, marker_indent = marker.column, marker.indent
 		local pending = 0
+		local lazy: LazyState = {}
 		local next_start = stop + 1
 		while next_start <= #subject do
 			local text, text_stop = line_from(subject, next_start)
@@ -297,6 +352,12 @@ local function scan_list(subject: string, line_start: integer): integer | boolea
 					lines[#lines + 1] = strip_columns(text, column)
 				end
 				pending = 0
+				keep_open(lazy, lines[#lines])
+				finish = text_stop
+			-- A marker line, even an empty item's, is a new item, never lazy.
+			elseif pending == 0 and not list_marker(text)
+				and lazy_continuation(subject, next_start, lines, lazy) then
+				lines[#lines + 1] = rest
 				finish = text_stop
 			else
 				break
@@ -365,13 +426,35 @@ grammar.code = (fenced("`") + fenced("~"))
 -- Blockquote
 --------------------
 
--- Up to three spaces may precede the marker, as in CommonMark.
-local quote_line = newline * P(" ") ^ -3 * P(">") * P(" ") ^ -1 * C(rest_of_line ^ -1)
+-- Up to three spaces may precede the marker, as in CommonMark; the content
+-- starts after one optional space.
+local quote_marker = P(" ") ^ -3 * P(">") * P(" ") ^ -1 * Cp()
 
-grammar.blockquote = Ct(quote_line * quote_line ^ 0)
-	/ function(lines: {string}): RawBlock
-		return nodes.blockquote(table.concat(lines, "\n"))
+-- Quote lines, and lazy continuation lines of the paragraph a quote ends in.
+local function scan_quote(subject: string, line_start: integer): integer | boolean, RawBlock
+	local lines: {string} = {}
+	local lazy: LazyState = {}
+	local finish: integer
+	local next_start = line_start
+	while next_start <= #subject do
+		local text, text_stop = line_from(subject, next_start)
+		local content_start = lpeg.match(quote_marker, text) as integer
+		if content_start then
+			lines[#lines + 1] = text:sub(content_start)
+			keep_open(lazy, lines[#lines])
+		elseif #lines > 0 and lazy_continuation(subject, next_start, lines, lazy) then
+			lines[#lines + 1] = (text:gsub("^[ \t]+", ""))
+		else
+			break
+		end
+		finish = text_stop
+		next_start = text_stop + 1
 	end
+	if #lines == 0 then return false end
+	return finish, nodes.blockquote(table.concat(lines, "\n"))
+end
+
+grammar.blockquote = #(newline * P(" ") ^ -3 * P(">")) * Cmt(newline, scan_quote)
 
 --------------------
 -- Table
@@ -583,6 +666,19 @@ local function postprocess(blocks: {RawBlock}): {RawBlock}
 		end
 	end
 	return result
+end
+
+parse_content = function(text: string): {RawBlock}
+	return postprocess(nested_grammar:match(text) as {RawBlock})
+end
+local block_grammar: Grammar = {}
+for key, pattern in pairs(grammar) do
+	block_grammar[key] = pattern
+end
+block_grammar[1] = V("outer_elements")
+local block_start = P(block_grammar)
+starts_block = function(subject: string, newline_position: integer): boolean
+	return lpeg.match(block_start, subject, newline_position) ~= nil
 end
 
 local function parse_blocks(str: string, lecture_profile?: boolean, nested?: boolean): {RawBlock}

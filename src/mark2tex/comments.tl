@@ -57,6 +57,12 @@ function comments.protect(source: string): string, {CommentToken}, string
 	return table.concat(output), tokens, table.concat(masked)
 end
 
+-- Whether a line of protected source starts with a comment placeholder.
+-- Such a line starts a block, as an HTML comment does in CommonMark.
+function comments.starts_line(line: string): boolean
+	return line:match("^[ \t]*MARKTWOTEXCOMMENTX*%d+END") ~= nil
+end
+
 function comments.restore(output: string, tokens?: {CommentToken}): string
 	for _, comment in ipairs(tokens or {}) do
 		output = output:gsub(comment.token .. "([ \t]*)(\r?\n?)", function(spaces: string, newline: string): string

@@ -14,7 +14,7 @@ local record lpeg
 		metamethod __div: function<A, B, C, R>(Pattern, function(A, B, C): R): Pattern
 		metamethod __div: function<A, B, C, D, R>(Pattern, function(A, B, C, D): R): Pattern
 		metamethod __div: function<A, B, C, R>(Pattern, function(A, B, C...): R): Pattern
-		match: function(self, string): any
+		match: function(self, string, init?: integer): any
 	end
 
 	P: function(string | integer | Pattern): Pattern
@@ -28,7 +28,7 @@ local record lpeg
 	Cmt: function(Pattern, function(string, integer): boolean): Pattern
 	Cmt: function<A, B, R>(Pattern, function(string, integer, A, B): (integer, R)): Pattern
 	Cmt: function<A, B, C, R, S>(Pattern, function(string, integer, A, B, C): (integer | boolean, R, S)): Pattern
-	match: function(Pattern, string): any
+	match: function(Pattern, string, init?: integer): any
 	V: function(string): Pattern
 end
 

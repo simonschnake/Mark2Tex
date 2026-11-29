@@ -112,6 +112,12 @@ function comments.protect(source)
    return table.concat(output), tokens, table.concat(masked)
 end
 
+
+
+function comments.starts_line(line)
+   return line:match("^[ \t]*MARKTWOTEXCOMMENTX*%d+END") ~= nil
+end
+
 function comments.restore(output, tokens)
    for _, comment in ipairs(tokens or {}) do
       output = output:gsub(comment.token .. "([ \t]*)(\r?\n?)", function(spaces, newline)
@@ -155,7 +161,7 @@ local core = {}
 
 
 
-local CACHE_VERSION = "v25"
+local CACHE_VERSION = "v26"
 
 local function copy_table(value)
    if type(value) ~= "table" then
@@ -2618,6 +2624,7 @@ local lpeg = require("lpeg")
 local nodes = require("mark2tex.nodes")
 local links = require("mark2tex.links")
 local spans = require("mark2tex.spans")
+local comments = require("mark2tex.comments")
 
 
 
@@ -2863,6 +2870,59 @@ end
 
 
 
+local parse_content
+local starts_block
+
+
+
+
+local function ends_in_paragraph(text)
+   if blank(text:match("([^\n]*)$")) then return false end
+   local blocks = parse_content("\n" .. text)
+   local last = blocks and blocks[#blocks]
+   if last.type == "other" then
+      return true
+   elseif last.type == "list" then
+      local item = last.content[#last.content]
+      return item ~= nil and ends_in_paragraph(item.content)
+   elseif last.type == "blockquote" then
+      return ends_in_paragraph(last.content)
+   end
+   return false
+end
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+local function keep_open(state, line)
+   if state.open and line:match("^[ \t]*[%a\128-\255]") and not starts_block("\n" .. line, 1) then return end
+   state.open = nil
+end
+
+local function lazy_continuation(subject, line_start, lines, state)
+   local text = line_from(subject, line_start)
+   if blank(text) or comments.starts_line(text) or starts_block(subject, line_start - 1) then return false end
+   if state.open == nil then state.open = ends_in_paragraph(table.concat(lines, "\n")) end
+   return state.open
+end
+
+
+
 
 local function scan_list(subject, line_start)
    local position = line_start - 1
@@ -2882,6 +2942,7 @@ local function scan_list(subject, line_start)
       local lines = { marker.first }
       local column, marker_indent = marker.column, marker.indent
       local pending = 0
+      local lazy = {}
       local next_start = stop + 1
       while next_start <= #subject do
          local text, text_stop = line_from(subject, next_start)
@@ -2913,6 +2974,12 @@ local function scan_list(subject, line_start)
                lines[#lines + 1] = strip_columns(text, column)
             end
             pending = 0
+            keep_open(lazy, lines[#lines])
+            finish = text_stop
+
+         elseif pending == 0 and not list_marker(text) and
+            lazy_continuation(subject, next_start, lines, lazy) then
+            lines[#lines + 1] = rest
             finish = text_stop
          else
             break
@@ -2982,12 +3049,34 @@ end
 
 
 
-local quote_line = newline * P(" ") ^ (-3) * P(">") * P(" ") ^ (-1) * C(rest_of_line ^ (-1))
 
-grammar.blockquote = Ct(quote_line * quote_line ^ 0) /
-function(lines)
-   return nodes.blockquote(table.concat(lines, "\n"))
+local quote_marker = P(" ") ^ (-3) * P(">") * P(" ") ^ (-1) * Cp()
+
+
+local function scan_quote(subject, line_start)
+   local lines = {}
+   local lazy = {}
+   local finish
+   local next_start = line_start
+   while next_start <= #subject do
+      local text, text_stop = line_from(subject, next_start)
+      local content_start = lpeg.match(quote_marker, text)
+      if content_start then
+         lines[#lines + 1] = text:sub(content_start)
+         keep_open(lazy, lines[#lines])
+      elseif #lines > 0 and lazy_continuation(subject, next_start, lines, lazy) then
+         lines[#lines + 1] = (text:gsub("^[ \t]+", ""))
+      else
+         break
+      end
+      finish = text_stop
+      next_start = text_stop + 1
+   end
+   if #lines == 0 then return false end
+   return finish, nodes.blockquote(table.concat(lines, "\n"))
 end
+
+grammar.blockquote = #(newline * P(" ") ^ (-3) * P(">")) * Cmt(newline, scan_quote)
 
 
 
@@ -3199,6 +3288,19 @@ local function postprocess(blocks)
       end
    end
    return result
+end
+
+parse_content = function(text)
+   return postprocess(nested_grammar:match(text))
+end
+local block_grammar = {}
+for key, pattern in pairs(grammar) do
+   block_grammar[key] = pattern
+end
+block_grammar[1] = V("outer_elements")
+local block_start = P(block_grammar)
+starts_block = function(subject, newline_position)
+   return lpeg.match(block_start, subject, newline_position) ~= nil
 end
 
 local function parse_blocks(str, lecture_profile, nested)

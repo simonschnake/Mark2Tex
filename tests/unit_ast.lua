@@ -163,6 +163,7 @@ a = b
 Paragraph before
 - Item one
   continued
+
 Paragraph after
 ]])
 

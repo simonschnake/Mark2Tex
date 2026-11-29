@@ -601,7 +601,8 @@ The current parser intentionally supports only a small, tested subset:
   fenced code, blockquotes, tables, display math, and nested lists. The
   indentation up to the item's content column is removed. A marker indented
   further than its parent's marker always nests (`1. a` followed by
-  `  - b`); a line without indentation ends the list
+  `  - b`). A line without indentation ends the list, unless it is a lazy
+  continuation line (see below)
 - single citations such as `@key`
 - Pandoc-style citation groups such as `[@key1; @key2]`, including locators such as `[@key, p. 433]`
 - referenced footnotes (`[^name]` with `[^name]: ...`) and inline footnotes (`^[...]`)
@@ -743,8 +744,22 @@ Mark2TeX removes the markers, parses the content as Markdown blocks, and
 wraps the complete block in a LaTeX `quote` environment. This supports paragraphs,
 tables, lists, fenced code, and nested blockquotes (`> > ...`), including the
 usual inline formatting and math. Tables use the available width inside the quote.
-Blank lines inside a blockquote must be written as `>` lines. Lazy continuation
-lines without a `>` marker are not supported.
+Blank lines inside a blockquote must be written as `>` lines.
+
+As in CommonMark, a line without the `>` marker (or without a list item's
+indentation) still belongs to the quote or item when it continues the
+paragraph the quote or item ends in, a *lazy continuation line*. This also
+reaches into nested lists and quotes. A line that starts a block of its own
+ends the quote or item instead: a list marker, heading, rule, fence, raw
+LaTeX environment, display math, `:::` fence or HTML comment. To end a list
+or quote before a paragraph, leave a blank line:
+
+```md
+- The first item
+continues here, as part of the first item.
+
+This paragraph follows the list.
+```
 
 ```md
 > **Board:** Organize the results in two columns.
@@ -783,7 +798,6 @@ they do in CommonMark, Pandoc, or GitHub Markdown:
   math)
 - HTML entities such as `&copy;` (use the Unicode character)
 - hard line breaks with two trailing spaces
-- lazy continuation lines in blockquotes and list items
 - task lists
 - fully specified edge cases for nested inline elements (the emphasis rules
   are a simplified version of CommonMark's)

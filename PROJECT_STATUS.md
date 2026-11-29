@@ -97,13 +97,19 @@ erhalten.
 - CommonMark-Konformitätstest: Alle 652 Beispiele der Spezifikation 0.31.2
   (`tests/commonmark/spec.lua`, CC-BY-SA 4.0) werden konvertiert und über eine
   gemeinsame Normalform mit dem HTML der Spezifikation verglichen. Aktuell
-  bestehen 400; `tests/commonmark/report.md` zeigt den Stand je Abschnitt,
+  bestehen 405; `tests/commonmark/report.md` zeigt den Stand je Abschnitt,
   `make test` schlägt fehl, wenn ein Beispiel aus `passing.txt` zurückfällt.
   Nach Verbesserungen: `lua tests/commonmark/conformance.lua --update`.
 - Ein `#` in Prosa und Überschriften wird als `\#` ausgegeben. Ein
   einzelner Backslash am Ende einer Überschrift bleibt sichtbar. Interne
   Fußnoten-Platzhalter werden auch neben unvollständigen optionalen
-  TeX-Argumenten aufgelöst. Die Cache-Versionskennung steht bei v25.
+  TeX-Argumenten aufgelöst. Die Cache-Versionskennung steht bei v26.
+- Lazy Continuation in Zitaten und Listenpunkten wie in CommonMark: Eine
+  Zeile ohne `>` bzw. Einrückung setzt den Absatz fort, in dem der Container
+  endet (auch verschachtelt), außer sie beginnt selbst einen Block (Marker,
+  Überschrift, Linie, Fence, LaTeX-Umgebung, Display-Mathematik, `:::`,
+  HTML-Kommentar). Folgt ein Absatz ohne Leerzeile auf eine Liste, gehört er
+  jetzt zum letzten Punkt. Konformität: 405 von 652 Beispielen.
 - Listen als echte Container: Ein Listenpunkt enthält Blöcke (weitere
   Absätze, Code-Fences, Zitate, Tabellen, Display-Mathematik, verschachtelte
   Listen, Fußnoten- und Linkdefinitionen). Fortsetzungszeilen gehören zum
@@ -161,18 +167,16 @@ automatisch angelegt.
 
 - Der AST ist nur teilweise streng typisiert: stufenabhängige Felder
   (Inhalt, Titel, Tabellenzellen) sind eine lose Union, der Writer castet.
-- Listen sind zeilenorientiert gelesene Container (`list`/`list_item`), die
-  übrigen Blöcke werden weiterhin per LPeg erkannt. Ein vollständig
-  zeilenorientierter Blockparser (auch für Zitate, damit dort Lazy
-  Continuation möglich wird) bleibt ein möglicher Umbau.
+- Listen und Zitate sind zeilenorientiert gelesene Container, die übrigen
+  Blöcke werden weiterhin per LPeg erkannt. Ein vollständig
+  zeilenorientierter Blockparser bleibt ein möglicher Umbau.
 - Diagnosen existieren für Mathematik, LaTeX-Umgebungen und Fenced Divs;
   Positionsangaben und Warnungen für weitere Parserfälle können verbessert werden.
 - Vollständige CommonMark-Kompatibilität ist kein Ziel; die README-Liste
   „Deliberately unsupported“ nennt die bewussten Abweichungen (u. a.
   eingerückte Codeblöcke, Setext mit `---`, TeX-Escapes, HTML, Task-Listen).
-  Weitere Lücken laut Konformitätsbericht: Lazy Continuation in Zitaten und
-  Listen (eine nicht eingerückte Zeile beendet die Liste bewusst) sowie die
-  CommonMark-Regel, dass erst die Inhaltsspalte verschachtelt.
+  Eine weitere Lücke laut Konformitätsbericht ist die CommonMark-Regel, dass
+  erst die Inhaltsspalte verschachtelt.
 - Normaler Text wird bewusst nicht vollständig für LaTeX escaped. Rohe
   LaTeX-Kommandos und Mathematik bleiben Teil des Schreibstils.
 - Weitere Grenzfälle für verschachtelte Inlines, Include-Pfade und große
