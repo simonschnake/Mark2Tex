@@ -1,11 +1,11 @@
 # Mark2TeX Projektstatus
 
-Stand: 28. November 2026. Die genaue Syntax und Installation stehen in README.md.
+Stand: 29. November 2026. Die genaue Syntax und Installation stehen in README.md.
 
 ## Aktueller Stand
 
 Mark2TeX ist ein LuaLaTeX-Paket für einen bewusst LaTeX-nahen Markdown-Subset,
-ergänzt um eine Python-CLI, die aus einer einzelnen Markdown-Datei ein PDF baut.
+ergänzt um eine texlua-CLI, die aus einer einzelnen Markdown-Datei ein PDF baut.
 Die Implementierung ist in Module für Block- und Inline-Parsing, Mathematik,
 Links, Fußnoten, Fenced Divs, Vorlesungslayout, Kommentare, Diagnosen,
 AST-Knoten, Ausgabe und Konvertierung aufgeteilt.
@@ -21,9 +21,12 @@ erhalten.
 - Alle Module in `src/mark2tex/` sind in Teal geschrieben; dort liegt kein
   generiertes Lua mehr. `make teal-gen` baut daraus ein einziges Bundle
   `mark2tex.lua`, das alle Module per `package.preload` registriert. Nur das
-  Bundle ist committet (als `linguist-generated`, ohne Diff-Anzeige). Paket,
-  Overleaf-ZIP und Wheel bestehen zur Laufzeit aus `mark2tex.sty` und
-  `mark2tex.lua` und brauchen kein Teal.
+  Bundle ist committet (als `linguist-generated`, ohne Diff-Anzeige). Paket
+  und Overleaf-ZIP bestehen zur Laufzeit aus `mark2tex.sty` und
+  `mark2tex.lua` und brauchen kein Teal. Die CLI in `src/cli/mark2tex-cli.tl`
+  wird ebenso nach `mark2tex-cli.lua` übersetzt und committet. Das ganze
+  Projekt ist damit in einer Sprache geschrieben; Python wird nicht mehr
+  gebraucht.
 - Teal 0.24.1 ist gepinnt. Ohne `tl` im `PATH` wird es per texlua nach
   `.luarocks/` gebootstrappt. Compiler-Einstellungen liegen in `tlconfig.lua`.
 - `make teal-check` schlägt fehl, wenn das committete Bundle von den Quellen
@@ -39,21 +42,28 @@ erhalten.
 ### CLI und Vorlesungen
 
 - `--bibliography DATEI.bib` (wiederholbar) bzw. `MARK2TEX_BIBLIOGRAPHY` für
-  eine Standarddatei: biblatex und Biber laufen nur, wenn das Dokument
-  zitiert; `--citation-style` wählt den biblatex-Stil, `--no-bibliography`
-  ignoriert die Standarddatei. Eigene Templates nutzen
-  `\ifMarkTwoTeXHasBibliography` und `\MarkTwoTeXBibliographySetup`.
-- `mark2tex notes.md` baut ein PDF ohne eigenes LaTeX-Projekt; Installation
-  per `uv tool install .` oder pip. Die Wheel bündelt Lua-, TeX-Quellen und
-  Templates.
+  eine Standarddatei: Das Literaturverzeichnis erscheint nur, wenn das
+  Dokument zitiert; `--citation-style` wählt den biblatex-Stil,
+  `--no-bibliography` ignoriert die Standarddatei. Eigene Templates nutzen
+  `\ifMarkTwoTeXHasBibliography` (eine `.bib` ist angegeben),
+  `\MarkTwoTeXBibliographySetup` und `\MarkTwoTeXHasCitations` (das Dokument
+  zitiert).
+- `mark2tex notes.md` baut ein PDF ohne eigenes LaTeX-Projekt. Die CLI ist
+  ein texlua-Skript (macOS und Linux); Installation per `make install-cli`
+  aus dem Checkout oder mit dem TeX-Live-Archiv, das Skript und Templates
+  unter `scripts/mark2tex/` bzw. `tex/latex/mark2tex/` mitbringt.
 - Formate `text`, `handout` und `slides` (Beamer) aus derselben Quelle,
   jeweils auch als Dozentenausgabe (`--instructor`/`--dozent`). Dazu
   Speaker-Notes, Schreibrand, `--slide-level`, `--h1 section|frame|hide`.
 - Eigene vollständige LaTeX-Templates können CLI-Optionen auswerten;
   Beispiele liegen in `examples/cli/`.
-- `--watch`, `--cache` und `--cache-format` für schnelle Rebuilds. Der
-  LuaLaTeX-Fontcache wird in `.mark2tex-cache/tex-cache/` wiederverwendet und
-  atomar aktualisiert. Fehlgeschlagene Builds behalten das letzte PDF.
+- latexmk baut in einem dauerhaften Build-Verzeichnis je PDF unter
+  `~/.cache/mark2tex/builds/` und nur, wenn sich eine aufgezeichnete Eingabe
+  geändert hat. `--watch` nutzt `latexmk -pvc` und reagiert auch auf
+  Template, eingebundene Dateien, `.bib` und Titelbild. Eine Sperre
+  verhindert parallele Builds desselben PDFs; verwaiste oder 30 Tage alte
+  Build-Verzeichnisse werden aufgeräumt, `--clean`/`--clean-all` löschen sie
+  gezielt. Fehlgeschlagene Builds behalten das letzte PDF.
 - Paketoptionen `profile=handout|slides`, `slide-level`, `audience` und `h1`
   bieten dasselbe Vorlesungslayout auch für `\mdinput` in eigenen Projekten.
 - Folienstruktur nach Pandoc-Beamer-Konventionen: Überschriften, `---` (oder `***`, `___`) als
@@ -120,8 +130,10 @@ erhalten.
   Recorder-/Ausgabeprüfungen und tatsächliche PDF-Linkziele.
 - `make -j2 latex-lecture`: Handout, Folien und Annotationen als PDFs bauen
   und mit `pdfinfo`/`pdftotext` prüfen.
-- `make cli-integration` baut und installiert ein frisches Wheel und testet
-  die CLI außerhalb des Checkouts. Der CommonMark-PDF-Test prüft
+- `make cli-texlua` testet die CLI Ende-zu-Ende (30 Tests: Optionen,
+  Varianten, Literatur, Templates, Watch, Sperren, Aufräumen, Abbruch).
+  `make cli-dist-check` führt dieselben Tests mit der aus dem
+  TeX-Live-Archiv installierten CLI aus. Der CommonMark-PDF-Test prüft
   Überschriften, Umbruch, Liste, Inline-Bild und die beiden Linkziele.
 - GitHub Actions führt diese Prüfungen bei Pushes und Pull Requests aus.
   Der wöchentliche Lauf prüft auf dem Standardbranch zusätzlich 16.000
@@ -154,6 +166,8 @@ automatisch angelegt.
   Dateien sowie Performance sind noch nicht systematisch abgesichert.
 - Die Archive sind eine Grundlage für Distribution; eine CTAN-Veröffentlichung
   und die dazugehörigen Prüfungen stehen noch aus.
+- Die CLI hat keinen vorkompilierten Format-Cache mehr; der erste Build eines
+  PDFs ist dadurch langsamer als mit dem früheren `--cache-format`.
 
 ## Designentscheidungen
 

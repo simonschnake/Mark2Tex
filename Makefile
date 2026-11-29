@@ -1,7 +1,6 @@
 .DEFAULT_GOAL := dist
 
 LUA ?= lua
-PYTHON ?= python3
 PACKAGE ?= mark2tex
 VERSION ?= 0.2.0
 REVISION ?= 2
@@ -12,7 +11,7 @@ OVERLEAF_BUILD_DIR := $(DIST_DIR)/build/$(PACKAGE)-overleaf
 OVERLEAF_ARCHIVE := $(DIST_DIR)/$(PACKAGE)-overleaf.zip
 TLMGR_USER_TREE ?= $(abspath $(DIST_DIR)/tlmgr-usertree)
 
-.PHONY: test golden-update fuzz latex-smoke latex-lecture lecture-handout lecture-slides lecture-blocks cli-texlua install-cli uninstall-cli cli-dist-check cli-integration dist overleaf-zip clean-dist tlmgr-install-dry-run
+.PHONY: test golden-update fuzz latex-smoke latex-lecture lecture-handout lecture-slides lecture-blocks cli-texlua install-cli uninstall-cli cli-dist-check dist overleaf-zip clean-dist tlmgr-install-dry-run
 
 test:
 	$(LUA) tests/run.lua
@@ -152,15 +151,6 @@ cli-dist-check: $(DIST_ARCHIVE)
 	export TEXMFHOME="$$check/texmf-dist" TEXINPUTS= LUAINPUTS=; \
 	"$$check/bin/mark2tex" --version; \
 	$(TEXLUA) "$(CURDIR)/tests/cli_texlua.lua" "$$check/bin/mark2tex"
-
-cli-integration:
-	@set -e; \
-	work=$$(mktemp -d); \
-	trap 'rm -rf "$$work"' EXIT; \
-	$(PYTHON) -m venv --system-site-packages "$$work/venv"; \
-	"$$work/venv/bin/python" -m pip wheel --no-index --no-build-isolation --no-deps -w "$$work" .; \
-	"$$work/venv/bin/python" -m pip install --ignore-installed --no-index --no-deps "$$work"/mark2tex-*.whl; \
-	"$$work/venv/bin/python" tests/cli_integration.py "$$work/venv/bin/mark2tex"
 
 dist: teal-check
 	$(MAKE) test

@@ -15,7 +15,7 @@
 
 \usepackage[\MarkTwoTeXLanguage]{babel}% --language, z. B. ngerman oder english
 % --bibliography DATEI.bib oder $MARK2TEX_BIBLIOGRAPHY: lädt csquotes und biblatex
-% mit --citation-style, aber nur, wenn das Dokument zitiert.
+% mit --citation-style.
 \ifMarkTwoTeXHasBibliography
   \MarkTwoTeXBibliographySetup
 \fi
@@ -54,7 +54,7 @@
 % Ihre Lösung erscheint im Text und im Handout.
 % Hier fügt die CLI das bereits umgewandelte Markdown ein.
 \MarkTwoTeXContent
-\ifMarkTwoTeXHasBibliography
+\ifdefined\MarkTwoTeXHasCitations% nur, wenn das Dokument zitiert
   \printbibliography
 \fi
 \end{document}

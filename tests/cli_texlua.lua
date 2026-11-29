@@ -153,7 +153,7 @@ local RED = from_hex("89504e470d0a1a0a0000000d4948445200000002000000020802000000
 local GREEN = from_hex("89504e470d0a1a0a0000000d4948445200000002000000020802000000fdd49a730000000f494441"
 	.. "54789c6360f8cf0042100a001bf203fd6d54b8c70000000049454e44ae426082")
 
--- The lecture document of tests/cli_integration.py: variants for every
+-- A lecture document (taken over from the former Python CLI tests): variants for every
 -- audience and format, a footnote, a slide break, an image beside the source
 -- and a raw TeX learning block.
 local LECTURE = [[

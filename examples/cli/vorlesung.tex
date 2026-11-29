@@ -11,7 +11,7 @@
 \documentclass[aspectratio=169,t]{beamer}% Seitenverhältnis und Ausrichtung
 \input{mark2tex-template.tex}% Wird beim CLI-Aufruf erzeugt.
 \usepackage[\MarkTwoTeXLanguage]{babel}% --language
-\ifMarkTwoTeXHasBibliography% --bibliography, nur wenn das Dokument zitiert
+\ifMarkTwoTeXHasBibliography% --bibliography oder $MARK2TEX_BIBLIOGRAPHY
   \MarkTwoTeXBibliographySetup
 \fi
 \usepackage{amsmath,tabularx,booktabs}
@@ -53,7 +53,7 @@
   \begin{frame}\titlepage\end{frame}
 \fi
 \MarkTwoTeXContent% Die CLI hat die Folienstruktur schon erzeugt.
-\ifMarkTwoTeXHasBibliography
+\ifdefined\MarkTwoTeXHasCitations% nur, wenn das Dokument zitiert
   \setbeamertemplate{frametitle continuation}{}% kein "I" bei nur einer Folie
   \begin{frame}[t,allowframebreaks]{\refname}\printbibliography[heading=none]\end{frame}
 \fi

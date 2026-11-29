@@ -18,7 +18,7 @@ Die Prototypen aus Phase 1 und 2 sind als erste Teal-CLI umgesetzt: `src/cli/mar
 
 - **Optionen:** alle der Python-CLI außer den gestrichenen (`--cache`, `--cache-format`, `--keep-build`, `--watch-delay`, `--log`). Neu sind `--clean` und `--clean-all`. Argumente werden von Hand geparst, nicht mit `argparse.lua`.
 - **Eigene Templates, Titelbild, Bibliographie:** werden unter festen Namen ins Build-Verzeichnis verlinkt (`document.tex`, `mark2tex-title-image.*`, `mark2tex-bibliography-N.bib`). TeX sieht keine Nutzerpfade, und Watch erkennt Änderungen an allen Eingaben, auch an Dateien, die das Template selbst einbindet.
-- **Bibliographie:** biblatex wird geladen, sobald `.bib`-Dateien angegeben sind (Python: nur bei Zitaten). Die eingebauten Layouts drucken das Verzeichnis nur bei Zitaten. `\ifMarkTwoTeXHasBibliography` ist für eigene Templates jetzt wahr, sobald eine Bibliographie angegeben ist. Das README muss angepasst werden. Mit gesetztem `$MARK2TEX_BIBLIOGRAPHY` läuft Biber deshalb auch bei Dokumenten ohne Zitate.
+- **Bibliographie:** biblatex wird geladen, sobald `.bib`-Dateien angegeben sind (Python: nur bei Zitaten). Die eingebauten Layouts drucken das Verzeichnis nur bei Zitaten. `\ifMarkTwoTeXHasBibliography` ist für eigene Templates jetzt wahr, sobald eine Bibliographie angegeben ist. Eigene Templates prüfen Zitate mit `\ifdefined\MarkTwoTeXHasCitations` (README und `examples/cli/` sind angepasst). Mit gesetztem `$MARK2TEX_BIBLIOGRAPHY` läuft Biber deshalb auch bei Dokumenten ohne Zitate.
 - **Vergleich mit Python:** gleicher PDF-Text, gleiche Seitenzahl, gleiches Papierformat und gleiche Bildanzahl für 9 Layout- und Folienkombinationen, 5 Bibliographie-Fälle und 4 eigene Templates (davon 2 aus `examples/cli/`).
 - **Build-Verzeichnis:** `${XDG_CACHE_HOME:-~/.cache}/mark2tex/builds/<hash>`, eines pro Ziel-PDF. Titel und andere Optionen ändern nur `document.tex`. Ein unveränderter zweiter Lauf dauert etwa 0,1 s statt etwa 5 s.
 - **Aufräumen:** Bei jedem Aufruf werden Build-Verzeichnisse entfernt, deren Quelle fehlt oder die 30 Tage unbenutzt sind (Datei `mark2tex-build` mit Quelle, Ziel und Zeitpunkt der letzten Nutzung). Von Hand: `--clean SOURCE` und `--clean-all`.
@@ -31,7 +31,7 @@ Die Prototypen aus Phase 1 und 2 sind als erste Teal-CLI umgesetzt: `src/cli/mar
     - `make install-cli` verlinkt den Checkout als `~/.local/bin/mark2tex` (`PREFIX`/`BINDIR` änderbar), `make uninstall-cli` entfernt nur diesen Link.
     - `make dist` legt `mark2tex-cli.lua` nach `scripts/mark2tex/` und die Templates nach `tex/latex/mark2tex/`. Dort findet die CLI sie per `kpse`.
     - `make cli-dist-check` (auch in der CI) entpackt das Archiv in ein leeres TEXMFHOME und baut damit ein PDF.
-- **Templates:** liegen jetzt in `templates/` als `mark2tex-article.tex`, `mark2tex-slides.tex` und `mark2tex-common.tex`. Die Python-CLI liest sie bis zu ihrer Entfernung von dort.
+- **Templates:** liegen jetzt in `templates/` als `mark2tex-article.tex`, `mark2tex-slides.tex` und `mark2tex-common.tex`.
 - **Noch nicht drin:** Format-Cache. Ein `mark2tex`-Befehl über tlmgr ohne eigenen Symlink setzt eine Aufnahme in TeX Live voraus.
 - **Bekannte Unschönheit:** Im Watch-Modus schreibt latexmk trotz `-silent` Statuszeilen nach stdout.
 
@@ -120,7 +120,7 @@ Die Prototypen kommen zuerst, weil sie über die Architektur entscheiden. Die Py
     - Sonst: Cache als Verzeichnis pro Eintrag mit Lua-Tabelle statt Zip nachbauen.
 3. **Teal-CLI vollständig.** Alle Optionen aus `cli.py`: eigene Templates, Titelbild, Bibliographien, Folien und Lehrerausgabe, `--keep-build`, `--verbose`, Font-Cache. Unter `tl check` typgeprüft und per `scripts/bundle.lua` gebündelt.
 4. **Tests portiert und parallel geprüft.** `tests/cli_integration.py` wird ein Lua-Test. Eine Zeit lang laufen beide CLIs in der CI gegen dieselben Beispiele.
-5. **Python entfernen.** `cli/mark2tex_cli/`, `pyproject.toml`, `setup.py`, `setup.cfg`, `MANIFEST.in` und der Wheel-Job verschwinden. README und `make dist` werden angepasst, Installation über TeX Live.
+5. **Python entfernen.** `cli/mark2tex_cli/`, `pyproject.toml`, `setup.py`, `setup.cfg`, `MANIFEST.in` und der Wheel-Job verschwinden. README und `make dist` werden angepasst, Installation über TeX Live. **Erledigt:** Python-Code, Paketdateien, `make cli-integration` und der CI-Schritt sind entfernt; README, `PROJECT_STATUS.md` und `docs/` beschreiben nur noch die texlua-CLI.
 
 ## Tests
 
@@ -153,4 +153,4 @@ Alle neuen Tests laufen unter `texlua` im Stil von `tests/run.lua` und rufen die
 - [ ] Ist das `zip` in LuaTeX wirklich nur lesend? Wichtig nur, falls Phase 2 scheitert.
 - [ ] Wie bleibt `--verbose` im Watch-Modus erhalten, wenn latexmk direkt ins Terminal schreibt (`-silent` und eigene Logdatei)?
 - [x] Wo liegt das feste Build-Verzeichnis? Im Nutzer-Cache, eines pro Ziel-PDF, mit automatischem Aufräumen.
-- [ ] README: Hinweis, dass alte `.mark2tex-cache/`-Ordner der Python-CLI gelöscht werden können.
+- [x] README: Hinweis, dass alte `.mark2tex-cache/`-Ordner der Python-CLI gelöscht werden können.

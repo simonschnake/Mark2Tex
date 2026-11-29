@@ -1,2 +1,0 @@
-include mark2tex.lua mark2tex.sty scripts/convert.lua
-include templates/*.tex

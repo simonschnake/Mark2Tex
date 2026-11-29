@@ -114,8 +114,9 @@ To check the archive without installing it, use:
 make tlmgr-install-dry-run
 ```
 
-The package installs `mark2tex.sty` under `tex/latex/mark2tex/` and the Lua
-implementation under `scripts/mark2tex/`.
+The package installs `mark2tex.sty` and the CLI templates under
+`tex/latex/mark2tex/`, and the Lua implementation and the `mark2tex` command
+under `scripts/mark2tex/`.
 
 ### Overleaf
 
@@ -181,21 +182,23 @@ package options, using `save-dir` for `save_dir`, `paren-citation` for
 
 ## Compile Markdown to PDF
 
-From the repository checkout, install the CLI with `uv` in an isolated tool
-environment:
+The `mark2tex` command is a `texlua` script, so it needs nothing beyond a TeX
+installation with `latexmk`, LuaLaTeX, Beamer, STIX Two and Latin Modern (plus
+Biber, biblatex and csquotes for `--bibliography`). It runs on macOS and Linux.
+From the repository checkout, link it into `~/.local/bin`:
 
 ```sh
-uv tool install .
+make install-cli          # PREFIX=/usr/local or BINDIR=... to link elsewhere
+make uninstall-cli
 ```
 
-You can also install the Python package into your current environment with
-`python -m pip install .`.
-The command requires Python 3.9 or newer and a TeX installation with
-`latexmk`, `texlua`, LuaLaTeX, Beamer, STIX Two and Latin Modern (plus Biber,
-biblatex and csquotes for `--bibliography`). The wheel
-bundles Mark2TeX's Lua and TeX sources and its document templates.
-The TeX Live and Overleaf archives can still be used independently with
-`\usepackage{mark2tex}` and `\mdinput`.
+The link points at `mark2tex-cli.lua` in the checkout, which finds
+`mark2tex.sty`, `mark2tex.lua` and `templates/` beside it, so `git pull` also
+updates the command. The [TeX Live archive](#install-the-latex-package)
+installs the same script under `scripts/mark2tex/`. There, the CLI finds the
+package and its templates through kpathsea; link
+`texmf-dist/scripts/mark2tex/mark2tex-cli.lua` into your `PATH` as `mark2tex`,
+or run it with `texlua`.
 
 ```sh
 mark2tex notes.md                                                      # notes.pdf
@@ -226,30 +229,39 @@ mark2tex notes.md --bibliography refs.bib --citation-style authoryear
 
 `--bibliography` can be repeated. To use your standard library in every build,
 set `MARK2TEX_BIBLIOGRAPHY` once, for example in your shell profile; several
-files are separated by `:` (`;` on Windows). `--bibliography` adds to these
-files, and `--no-bibliography` ignores the variable for one build. biblatex and
-Biber only run when the document cites something, so a default library costs
-nothing elsewhere, and only cited entries are listed. `--citation-style` takes
-any biblatex style and defaults to `numeric`. The build cache tracks the
-contents of the `.bib` files, and `--watch` rebuilds when one changes.
+files are separated by `:`. `--bibliography` adds to these files, and
+`--no-bibliography` ignores the variable for one build. The bibliography is
+only printed when the document cites something, and only cited entries are
+listed. `--citation-style` takes any biblatex style and defaults to `numeric`.
+A change to a `.bib` file triggers a rebuild, also in `--watch` mode.
 
 For raw TeX learning blocks, the built-in templates define
 `\begin{Lernblock}{Title}` to begin a section or a slide. The starred form
 continues the previous section in text and handouts.
 
-Use `--watch` to build immediately and rebuild when the Markdown source
-changes. `--watch-delay` sets the quiet period before rebuilding (default
-0.5 seconds). `--cache` reuses successful builds from `.mark2tex-cache/`
-in the working directory and checks the TeX recorder's inputs, including
-graphics. `--cache-format` also caches the static preamble and retries with
-a fresh regular build if it cannot use the format. A failed build preserves
-the last PDF and prints the build directory. `--log`, `--log-file`,
-`--verbose`, and `--keep-build` expose build diagnostics.
+Every output PDF has its own build directory under
+`$XDG_CACHE_HOME/mark2tex/builds/` (default `~/.cache/mark2tex/builds/`).
+latexmk records every file a build reads, including the Markdown, images,
+templates, `.bib` files and Mark2TeX itself, and rebuilds only when one of
+them changes. An unchanged document is therefore not compiled again. Two
+commands building the same PDF at once are refused; different PDFs build in
+parallel.
 
-LuaLaTeX reuses its font cache in `.mark2tex-cache/tex-cache/` in the working
-directory, including in watch mode and without `--cache`. An explicit
-`TEXMFCACHE` overrides this location. Each build uses a local copy and
-publishes updated cache files atomically for parallel builds.
+Use `--watch` to build immediately and rebuild whenever one of those inputs
+changes. latexmk checks for changes every two seconds. Stop watching with
+Ctrl-C.
+
+A failed build keeps the previous PDF and prints the end of the LaTeX log and
+the build directory. `--verbose` streams the LaTeX output, and `--log-file`
+copies the log to a file of your choice.
+
+Build directories whose source file is gone or that have not been used for 30
+days are removed automatically. `mark2tex --clean notes.md` (with the same
+`-o`, `--format` and `--instructor` as the build) removes the directory of one
+PDF, and `mark2tex --clean-all` removes all of them except those in use.
+Earlier versions of the CLI were written in Python and kept their cache in
+`.mark2tex-cache/` in the working directory; such folders are no longer used
+and can be deleted.
 
 ### Use a complete LaTeX template
 
@@ -316,36 +328,23 @@ the converted Markdown with `\MarkTwoTeXContent` inside the document body.
   let the template apply those presentation choices.
 - `\ifMarkTwoTeXHasTitleImage` indicates whether `--title-image` supplied an
   image. Pass `\MarkTwoTeXTitleImage` to the template's image command.
-- `\ifMarkTwoTeXHasBibliography` is true when a bibliography is configured and
-  the document cites something. `\MarkTwoTeXBibliographySetup` then loads
-  csquotes and biblatex with `--citation-style` and adds the `.bib` files; call
-  it in the preamble after babel, and `\printbibliography` where the list
-  belongs. `\MarkTwoTeXCitationStyle` holds the style name.
+- `\ifMarkTwoTeXHasBibliography` is true when at least one `.bib` file is
+  configured. `\MarkTwoTeXBibliographySetup` then loads csquotes and biblatex
+  with `--citation-style` and adds the `.bib` files; call it in the preamble
+  after babel. `\MarkTwoTeXCitationStyle` holds the style name.
+  `\MarkTwoTeXContent` defines `\MarkTwoTeXHasCitations` when the document
+  cites something, so wrap `\printbibliography` in
+  `\ifdefined\MarkTwoTeXHasCitations … \fi` after the content.
 
 The template applies layout flags itself. If the Markdown uses raw TeX
 environments such as `Lernblock`, define them in the template.
 
 The Markdown and template directories are both searched for relative input
 files, with the Markdown directory first. Set `TEXINPUTS` for additional
-class, theme, or asset directories. The build cache checks the template,
-title image, and recorded TeX dependencies. Watch mode monitors the Markdown,
-main template, and title image. `--cache-format` also precompiles the template
-prefix if it contains a line `% mark2tex runtime`. Keep the generated template
-data, runtime Lua initialization, and document body after that marker. Without
-the marker, the CLI uses the regular build and PDF cache.
+class, theme, or asset directories. Changes to the template, the files it
+includes, and the title image trigger a rebuild, also in watch mode.
 
-### Offline installation and standalone conversion
-
-To build a wheel for offline installation, run
-`python -m pip wheel --no-deps -w dist .` from the checkout. Install that
-wheel with `python -m pip install dist/mark2tex-*.whl`.
-The integration target builds a wheel and tests it in a temporary Python
-environment. It uses the selected Python's setuptools and wheel, LuaLaTeX
-with STIX Two, latexmk, and Poppler.
-
-```sh
-make cli-integration
-```
+### Standalone conversion
 
 The standalone `texlua scripts/convert.lua INPUT OUTPUT_DIR` entry point
 prints the generated TeX fragment path. It accepts optional Lua profile
@@ -893,16 +892,18 @@ Run individual fixtures:
 lua tests/run.lua tests/header.test tests/lists.test
 ```
 
-Test LuaLaTeX and the installed Python wheel:
+Test LuaLaTeX and the CLI, once from the checkout and once installed from the
+TeX Live archive (these need latexmk, Biber and Poppler):
 
 ```sh
 make latex-smoke
 make -j2 latex-lecture
-make cli-integration
+make cli-texlua
+make cli-dist-check
 ```
 
 GitHub Actions runs the Lua tests, Teal bundle check, LuaLaTeX tests, and
-installed-wheel integration on pushes and pull requests. The weekly
+both CLI suites on pushes and pull requests. The weekly
 extended fuzz run uses 16,000 inputs and a seed based on the UTC date.
 Reproduce a reported seed with `make fuzz FUZZ_SEED=<seed> FUZZ_JOBS=1`.
 

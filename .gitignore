@@ -328,8 +328,10 @@ TSWLatexianTemp*
 /tests/latex-smoke/tex-cache/
 /tests/lecture/*.pdf
 
-# Python CLI builds and cache
+# Teal build output
 /build/
+
+# Left behind by the former Python CLI; safe to delete
 *.egg-info/
 __pycache__/
 .mark2tex-cache/
