@@ -10,6 +10,7 @@
 -- notices changes to every input.
 
 local lfs = require("lfs")
+local type FrontMatter = require("mark2tex.front_matter")
 
 local VERSION = "0.2.0"
 
@@ -98,8 +99,9 @@ local record Options
 	slide_level: string
 	h1: string
 	speaker_notes: boolean
-	-- Bibliography: files from --bibliography, then $MARK2TEX_BIBLIOGRAPHY.
+	-- Bibliography: $MARK2TEX_BIBLIOGRAPHY, the front matter, then --bibliography.
 	bibliography: {string}
+	document_bibliography: {string}
 	no_bibliography: boolean
 	citation_style: string
 	log_file: string
@@ -119,6 +121,21 @@ Compile a Markdown file to PDF with LuaLaTeX. Build files live in
 $XDG_CACHE_HOME/mark2tex (default ~/.cache/mark2tex), one directory per
 output PDF. Directories whose source is gone or that have not been used for
 30 days are removed automatically.
+
+Settings can also come from a block at the very top of SOURCE; options on
+the command line take precedence. Paths there are relative to SOURCE.
+
+  ---
+  title: "Lecture 5: Heat"
+  author: Jane Doe
+  format: slides
+  bibliography: [refs.bib]
+  toc: true
+  ---
+
+Keys: title, author, date, format, paper, language, font-size, template,
+title-image, toc, numbered, writing-margin, no-footer, slide-level, h1,
+bibliography, no-bibliography, citation-style.
 
 options:
   -o, --output FILE        output PDF (default: beside the input)
@@ -287,11 +304,36 @@ local function lua_literal(value: any): string
 	return tostring(value)
 end
 
+-- Options with a fixed set of values: the field, its flag, the values.
+local CHOICES: {{string}} = {
+	{ "format", "--format", "text", "handout", "slides" },
+	{ "paper", "--paper", "a4", "letter" },
+	{ "font_size", "--font-size", "10", "11", "12" },
+	{ "slide_level", "--slide-level", "1", "2", "3", "4", "5", "6" },
+	{ "h1", "--h1", "section", "frame", "hide" },
+}
+
+-- The allowed values of a field as a message, or nil when value is one.
+local function choice_error(field: string, value: string): string
+	for _, choice in ipairs(CHOICES) do
+		if choice[1] == field then
+			for position = 3, #choice do
+				if value == choice[position] then return nil end
+			end
+			return "one of " .. table.concat(choice, ", ", 3)
+		end
+	end
+	return nil
+end
+
+-- Defaults apply after the command line and the front matter.
+local DEFAULTS: {string: string} = {
+	format = "text", author = "", date = "", paper = "a4", language = "ngerman",
+	template = "stix", citation_style = "numeric",
+}
+
 local function parse_arguments(arguments: {string}): Options
-	local options: Options = {
-		format = "text", author = "", date = "", paper = "a4", language = "ngerman",
-		template = "stix", citation_style = "numeric", bibliography = {},
-	}
+	local options: Options = { bibliography = {}, document_bibliography = {} }
 	local takes_value: {string: string} = {
 		["-o"] = "output", ["--output"] = "output", ["--format"] = "format",
 		["--title"] = "title", ["--author"] = "author", ["--date"] = "date",
@@ -349,22 +391,10 @@ local function parse_arguments(arguments: {string}): Options
 	end
 	if options.clean and options.watch then fail("--clean and --watch exclude each other") end
 	if not options.source then fail("expected a source file\n" .. USAGE) end
-	local choices: {{string}} = {
-		{ "format", "--format", "text", "handout", "slides" },
-		{ "paper", "--paper", "a4", "letter" },
-		{ "font_size", "--font-size", "10", "11", "12" },
-		{ "slide_level", "--slide-level", "1", "2", "3", "4", "5", "6" },
-		{ "h1", "--h1", "section", "frame", "hide" },
-	}
-	for _, choice in ipairs(choices) do
+	for _, choice in ipairs(CHOICES) do
 		local value = (options as {string: string})[choice[1]]
-		if value ~= nil then
-			local allowed = false
-			for position = 3, #choice do allowed = allowed or value == choice[position] end
-			if not allowed then
-				fail(("%s expects one of %s"):format(choice[2], table.concat(choice, ", ", 3)))
-			end
-		end
+		local expected = value ~= nil and choice_error(choice[1], value)
+		if expected then fail(("%s expects %s"):format(choice[2], expected)) end
 	end
 	return options
 end
@@ -379,6 +409,7 @@ local function bibliography_files(options: Options): {string}
 	if not options.no_bibliography then
 		for entry in (os.getenv(BIBLIOGRAPHY_VARIABLE) or ""):gmatch("[^:]+") do entries[#entries + 1] = entry end
 	end
+	for _, entry in ipairs(options.document_bibliography) do entries[#entries + 1] = entry end
 	for _, entry in ipairs(options.bibliography) do entries[#entries + 1] = entry end
 	local files: {string} = {}
 	local seen: {string: boolean} = {}
@@ -495,6 +526,92 @@ local function template_file(root: string, name: string): string
 	local found = kpse.find_file(name, "tex")
 	if found then return found end
 	fail("built-in template not found: " .. name)
+end
+
+-- The settings a front matter block may give: the option field and its kind.
+local FRONT_MATTER: {string: {string}} = {
+	title = { "title", "text" }, author = { "author", "text" }, date = { "date", "text" },
+	format = { "format", "text" }, paper = { "paper", "text" }, language = { "language", "text" },
+	["font-size"] = { "font_size", "text" }, ["slide-level"] = { "slide_level", "text" },
+	h1 = { "h1", "text" }, ["citation-style"] = { "citation_style", "text" },
+	template = { "template", "path" }, ["title-image"] = { "title_image", "path" },
+	toc = { "toc", "flag" }, numbered = { "numbered", "flag" },
+	["writing-margin"] = { "writing_margin", "flag" }, ["no-footer"] = { "no_footer", "flag" },
+	["no-bibliography"] = { "no_bibliography", "flag" }, bibliography = { "document_bibliography", "paths" },
+}
+
+-- The parser's front matter module, from the Mark2TeX bundle beside the
+-- script or in the TeX tree, so the CLI reads blocks exactly as \mdinput does.
+local function front_matter_module(root: string): FrontMatter
+	local bundle = root .. "/mark2tex.lua"
+	if not is_file(bundle) then
+		kpse.set_program_name("luatex")
+		bundle = kpse.find_file("mark2tex.lua", "lua")
+		if not bundle then fail("mark2tex.lua not found beside the CLI or in the TeX tree") end
+	end
+	dofile(bundle)
+	return require("mark2tex.front_matter")
+end
+
+-- Fill the options the command line left open from the source's front matter.
+local function apply_front_matter(options: Options, root: string)
+	local source = absolute(options.source)
+	if not is_file(source) then return end
+	local text = read_file(source)
+	if not text:match("^%-%-%-") then return end
+	local metadata, _, err, line = front_matter_module(root).split((text:gsub("\r\n", "\n")))
+	if err then fail(("%s:%d: front matter: %s"):format(source, line, err)) end
+	if not metadata then return end
+	local base = directory_of(source)
+	local function path_of(value: string): string
+		if value:sub(1, 1) == "/" or value:sub(1, 1) == "~" then return absolute(value) end
+		return absolute(base .. "/" .. value)
+	end
+	local keys: {string} = {}
+	for key in pairs(metadata) do keys[#keys + 1] = key end
+	table.sort(keys)
+	local fields = options as {string: any}
+	for _, key in ipairs(keys) do
+		local value = metadata[key]
+		local entry = FRONT_MATTER[(key:gsub("_", "-"))]
+		local function wrong(expected: string)
+			fail(("%s: front matter key %s expects %s"):format(source, key, expected))
+		end
+		if not entry then
+			io.stderr:write(("mark2tex: %s: front matter key %s is not used\n"):format(source, key))
+		elseif entry[2] == "flag" then
+			if not value is boolean then wrong("true or false") end
+			if fields[entry[1]] == nil then fields[entry[1]] = value end
+		elseif entry[2] == "paths" then
+			if value is boolean then wrong("a file or a list of files") end
+			local list: {string} = value is string and { value } or value as {string}
+			for _, path in ipairs(list) do
+				if path ~= "" then table.insert(options.document_bibliography, path_of(path)) end
+			end
+		else
+			if value is {string} then wrong("a single value") end
+			local setting = tostring(value)
+			local expected = choice_error(entry[1], setting)
+			if expected then wrong(expected) end
+			if entry[2] == "path" and not (entry[1] == "template" and setting == "stix") then
+				setting = path_of(setting)
+			end
+			if fields[entry[1]] == nil then fields[entry[1]] = setting end
+		end
+	end
+end
+
+-- The options of one invocation: command line, front matter, defaults.
+local function prepare(arguments: {string}, root: string): Options
+	local options = parse_arguments(arguments)
+	if options.clean_all then return options end
+	apply_front_matter(options, root)
+	local fields = options as {string: any}
+	for field, value in pairs(DEFAULTS) do
+		if fields[field] == nil then fields[field] = value end
+	end
+	validate(options)
+	return options
 end
 
 -- Build directories ---------------------------------------------------------
@@ -872,8 +989,19 @@ local function perl_string(value: string): string
 	return "'" .. value:gsub("\\", "\\\\"):gsub("'", "\\'") .. "'"
 end
 
+-- What --hook-stage needs to prepare a watched build again.
+local record Invocation
+	cwd: string
+	arguments: {string}
+	output: string
+	template: string
+end
+local INVOCATION = "mark2tex-invocation.lua"
+
 -- Replace this process with latexmk -pvc; the hooks below run after each pass.
-local function watch(build: string, options: Options)
+-- Before every LaTeX run, --hook-stage reads the front matter again, so a new
+-- title or layout setting shows up without a restart.
+local function watch(build: string, options: Options, arguments: {string})
 	local texlua = "texlua"
 	local script = resolve_links(absolute(arg[0]))
 	local function hook(...: string): string
@@ -881,7 +1009,12 @@ local function watch(build: string, options: Options)
 		for _, part in ipairs({ ... }) do parts[#parts + 1] = shell_quote(part) end
 		return table.concat(parts, " ")
 	end
+	update_file(build .. "/" .. INVOCATION, "return " .. lua_literal({
+		cwd = lfs.currentdir(), arguments = arguments, output = options.output,
+		template = options.custom_template or "",
+	} as {string: any}) .. "\n")
 	update_file(build .. "/mark2tex.latexmkrc", table.concat({
+		"$lualatex = " .. perl_string(hook("--hook-stage", build) .. " && lualatex %O %S") .. ";",
 		"$success_cmd = " .. perl_string(hook("--hook-success", build, options.output, options.log_file)) .. ";",
 		"$failure_cmd = " .. perl_string(hook("--hook-failure", build, options.log_file)) .. ";",
 		"$sleep_time = 0.3;", -- latexmk polls every 2 s by default
@@ -901,6 +1034,20 @@ local function watch(build: string, options: Options)
 end
 
 local function run_hook(arguments: {string}): integer
+	if arguments[1] == "--hook-stage" and arguments[2] then
+		local build = arguments[2]
+		local saved = dofile(build .. "/" .. INVOCATION) as Invocation
+		assert(lfs.chdir(saved.cwd))
+		local root = script_directory()
+		local options = prepare(saved.arguments, root)
+		-- The output names the build directory, and the template's directory is
+		-- on the search path latexmk started with.
+		if options.output ~= saved.output or (options.custom_template or "") ~= saved.template then
+			fail("the output PDF or the template changed; restart mark2tex --watch to use it")
+		end
+		stage(build, options, root)
+		return 0
+	end
 	-- Each pass counts as a use, so a long watch session does not age out.
 	if arguments[2] then lfs.touch(arguments[2] .. "/" .. MARKER) end
 	if arguments[1] == "--hook-success" and arguments[2] and arguments[3] then
@@ -922,11 +1069,10 @@ local function main(arguments: {string}): integer
 		return run_hook(arguments)
 	end
 	math.randomseed(os.time())
-	local options = parse_arguments(arguments)
-	if options.clean_all then return clean_all() end
-	validate(options)
-	if options.clean then return clean(options) end
 	local root = script_directory()
+	local options = prepare(arguments, root)
+	if options.clean_all then return clean_all() end
+	if options.clean then return clean(options) end
 	local build = build_directory(options)
 	make_directories(build)
 	-- A lock left by a killed process names a dead PID and is taken over.
@@ -939,7 +1085,7 @@ local function main(arguments: {string}): integer
 		set_search_paths(root, options)
 		forget_incomplete_run(build, options.source)
 		if options.watch then
-			watch(build, options)
+			watch(build, options, arguments)
 		end
 		return build_once(build, options)
 	end)

@@ -200,5 +200,6 @@ require("tests.unit_robustness")(luaunit)
 require("tests.unit_commonmark")(luaunit)
 require("tests.unit_conformance")(luaunit)
 require("tests.unit_edge_cases")(luaunit)
+require("tests.unit_front_matter")(luaunit)
 
 os.exit(luaunit.LuaUnit.run())

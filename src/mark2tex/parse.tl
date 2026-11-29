@@ -3,6 +3,7 @@ local parse_inlines = require("mark2tex.parse_inlines")
 local diagnostics = require("mark2tex.diagnostics")
 local comments = require("mark2tex.comments")
 local divs = require("mark2tex.divs")
+local front_matter = require("mark2tex.front_matter")
 local nodes = require("mark2tex.nodes")
 local type links = require("mark2tex.links")
 local md5 = require("md5")
@@ -160,7 +161,13 @@ end
 
 local function parse(str: string, config?: Config, source_id?: string): Document
 	local lecture_profile = config and (config.profile == "slides" or config.profile == "handout")
-	local source = normalize_input((str:gsub("\r\n", "\n")))
+	-- A metadata block is for the CLI; its lines become blank, so line numbers
+	-- in warnings and errors still match the file.
+	local _, body, metadata_error, metadata_line = front_matter.split((str:gsub("\r\n", "\n")))
+	if metadata_error then
+		error((source_id or "Markdown") .. ":" .. metadata_line .. ": front matter: " .. metadata_error, 0)
+	end
+	local source = normalize_input(body)
 	local protected, comment_tokens, masked = comments.protect(source)
 	local warnings: {Issue} = {}
 	for _, warning in ipairs(diagnostics.collect(masked:sub(2))) do

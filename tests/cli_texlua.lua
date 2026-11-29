@@ -13,7 +13,7 @@
 
 local GROUPS = {
 	"basics", "layout", "images", "variants", "bibliography", "no-bibliography",
-	"templates", "template-watch", "build-directories", "updates", "processes",
+	"templates", "template-watch", "build-directories", "updates", "processes", "front-matter",
 }
 
 local root = arg[0]:match("^(.*)/tests/[^/]+$")
@@ -265,6 +265,11 @@ test("finds the built-in templates through kpathsea", function()
 	local code, out = sh(env .. search .. lonely_cli .. " notes.md -o lonely.pdf")
 	assert(code == 0, out)
 	assert(pdf_text(work .. "/lonely.pdf"):find("Tilde path", 1, true))
+	-- Reading front matter loads mark2tex.lua through kpathsea as well.
+	write(work .. "/lonely.md", "---\ntitle: Found the bundle\n---\n\nText.\n")
+	code, out = sh(env .. search .. lonely_cli .. " lonely.md -o lonely-front.pdf")
+	assert(code == 0, out)
+	assert(pdf_text(work .. "/lonely-front.pdf"):find("Found the bundle", 1, true))
 	-- Without them on the search path the build stops before LaTeX, unless a
 	-- TeX installation provides the package.
 	if sh("kpsewhich mark2tex-article.tex >/dev/null") ~= 0 then
@@ -943,6 +948,108 @@ test("watch rebuilds on changes and survives errors", function()
 	assert(ok, err)
 	assert(wait_for(no_tex_processes, 3), "latexmk -pvc survived kill")
 end)
+
+-- Front matter ---------------------------------------------------------------
+
+group("front-matter")
+
+local paper_dir = work .. "/paper"
+assert(lfs.mkdir(paper_dir) and lfs.mkdir(paper_dir .. "/sources"))
+write(paper_dir .. "/sources/refs.bib", BIBLIOGRAPHY)
+local paper = paper_dir .. "/paper.md"
+local PAPER = [[
+---
+title: "Heat: a lecture"
+author: Ada Lovelace
+date: Winter 2026
+format: handout
+toc: true
+bibliography: [sources/refs.bib]
+---
+
+# Conduction
+
+As @turing1950 asked.
+]]
+
+test("takes title, format, layout and bibliography from the front matter", function()
+	write(paper, PAPER)
+	-- Run elsewhere: the bibliography path is relative to the Markdown file.
+	local code, out = sh(env .. quote(cli) .. " " .. quote(paper) .. " --language english")
+	assert(code == 0, out)
+	local text = pdf_text(paper_dir .. "/paper-handout.pdf")
+	for _, phrase in ipairs({ "Heat: a lecture", "Ada Lovelace", "Winter 2026", "Contents", "Computing Machinery" }) do
+		assert(text:find(phrase, 1, true), phrase .. " missing:\n" .. text)
+	end
+	assert(not text:find("title:", 1, true), "the front matter was typeset:\n" .. text)
+end)
+
+test("lets the command line override the front matter", function()
+	local code, out = sh(env .. quote(cli) .. " " .. quote(paper) .. " --language english --format text --title Override")
+	assert(code == 0, out)
+	local text = pdf_text(paper_dir .. "/paper.pdf")
+	assert(text:find("Override", 1, true) and not text:find("Heat: a lecture", 1, true), text)
+	assert(text:find("Computing Machinery", 1, true), "the front matter bibliography was dropped:\n" .. text)
+end)
+
+test("cleans the build the front matter names", function()
+	local code, out = sh(env .. quote(cli) .. " --clean " .. quote(paper))
+	assert(code == 0 and out:find("Removed", 1, true), out)
+	assert(exists(paper_dir .. "/paper-handout.pdf"))
+end)
+
+test("reports bad front matter and unused keys", function()
+	local bad = paper_dir .. "/bad.md"
+	for _, case in ipairs({
+		{ "---\ntitle: A\noops\n---\n", "bad.md:3: front matter: expected key: value, got oops" },
+		{ "---\nformat: poster\n---\n", "front matter key format expects one of text, handout, slides" },
+		{ "---\ntoc: maybe\n---\n", "front matter key toc expects true or false" },
+		{ "---\nbibliography: missing.bib\n---\n", "bibliography file not found: " },
+		{ "---\ntemplate: missing.tex\n---\n", "template not found: " .. paper_dir .. "/missing.tex" },
+	}) do
+		write(bad, case[1] .. "\nText.\n")
+		local code, out = mark2tex(quote(bad))
+		assert(code == 2 and out:find(case[2], 1, true), case[1] .. ":\n" .. out)
+	end
+	write(bad, "---\ntitle: Fine\ntitel: typo\n---\n\nText.\n")
+	local code, out = mark2tex(quote(bad))
+	assert(code == 0 and out:find("front matter key titel is not used", 1, true), out)
+end)
+
+test("watch follows the front matter", function()
+	local watched = paper_dir .. "/watched.md"
+	local output = paper_dir .. "/watched.pdf"
+	write(watched, "---\ntitle: First title\n---\n\nBody.\n")
+	local code, out = sh("(" .. env .. "exec " .. quote(cli) .. " " .. quote(watched) .. " --watch) </dev/null >"
+		.. quote(work .. "/watch4.out") .. " 2>" .. quote(work .. "/watch4.err") .. " & echo $!")
+	assert(code == 0, out)
+	local pid = out:match("(%d+)%s*$")
+	local function shows(text)
+		return function() return pdf_text(output):find(text, 1, true) end
+	end
+	local ok, err = pcall(function()
+		assert(wait_for(shows("First title"), 60), "first build missing")
+		write(watched, "---\ntitle: Second title\n---\n\nBody.\n")
+		assert(wait_for(shows("Second title"), 30), "title change missed")
+		-- A new format names another PDF, which needs a new watch.
+		write(watched, "---\ntitle: Second title\nformat: handout\n---\n\nBody.\n")
+		assert(wait_for(function()
+			local file = io.open(work .. "/watch4.err")
+			local text = file and file:read("a") or ""
+			if file then file:close() end
+			return text:find("restart mark2tex --watch", 1, true)
+		end, 30), "no request to restart")
+	end)
+	sh("kill -TERM " .. pid)
+	if not ok then
+		local file = io.open(work .. "/watch4.err")
+		err = tostring(err) .. "\n" .. (file and file:read("a"):sub(-1500) or "")
+		if file then file:close() end
+	end
+	assert(ok, err)
+	assert(wait_for(no_tex_processes, 3), "latexmk -pvc survived kill")
+end)
+
 
 sh("rm -rf " .. quote(work))
 print(("%d of %d CLI tests passed"):format(count - failures, count))

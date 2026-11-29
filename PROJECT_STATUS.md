@@ -48,6 +48,11 @@ erhalten.
   `\ifMarkTwoTeXHasBibliography` (eine `.bib` ist angegeben),
   `\MarkTwoTeXBibliographySetup` und `\MarkTwoTeXHasCitations` (das Dokument
   zitiert).
+- Ein Kopfblock am Anfang der Markdown-Datei (Pandoc-Stil, kleine
+  YAML-Teilmenge in `src/mark2tex/front_matter.tl`) setzt Titel, Autor, Datum,
+  Format, Layout und Literatur; die Kommandozeile hat Vorrang, Pfade gelten
+  relativ zur Datei. `\mdinput` überspringt den Block. Im Watch-Modus wird er
+  vor jedem LaTeX-Lauf neu gelesen.
 - `mark2tex notes.md` baut ein PDF ohne eigenes LaTeX-Projekt. Die CLI ist
   ein texlua-Skript (macOS und Linux); Installation per `make install-cli`
   aus dem Checkout oder mit dem TeX-Live-Archiv, das Skript und Templates
@@ -98,7 +103,7 @@ erhalten.
 - Ein `#` in Prosa und Überschriften wird als `\#` ausgegeben. Ein
   einzelner Backslash am Ende einer Überschrift bleibt sichtbar. Interne
   Fußnoten-Platzhalter werden auch neben unvollständigen optionalen
-  TeX-Argumenten aufgelöst. Die Cache-Versionskennung steht bei v24.
+  TeX-Argumenten aufgelöst. Die Cache-Versionskennung steht bei v25.
 - Listen als echte Container: Ein Listenpunkt enthält Blöcke (weitere
   Absätze, Code-Fences, Zitate, Tabellen, Display-Mathematik, verschachtelte
   Listen, Fußnoten- und Linkdefinitionen). Fortsetzungszeilen gehören zum
@@ -137,7 +142,7 @@ erhalten.
   Recorder-/Ausgabeprüfungen und tatsächliche PDF-Linkziele.
 - `make -j2 latex-lecture`: Handout, Folien und Annotationen als PDFs bauen
   und mit `pdfinfo`/`pdftotext` prüfen.
-- `make cli-texlua` testet die CLI Ende-zu-Ende (35 Tests, parallel in
+- `make cli-texlua` testet die CLI Ende-zu-Ende (40 Tests, parallel in
   Gruppen: Optionen, Varianten, Literatur, Templates, Watch, Sperren,
   Aufräumen, Abbruch).
   `make cli-dist-check` führt dieselben Tests mit der aus dem

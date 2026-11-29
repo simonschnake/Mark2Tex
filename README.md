@@ -262,6 +262,44 @@ Earlier versions of the CLI were written in Python and kept their cache in
 `.mark2tex-cache/` in the working directory; such folders are no longer used
 and can be deleted.
 
+### Settings in the Markdown file
+
+Instead of repeating options on every call, put them in a block at the very
+top of the Markdown file, as in Pandoc:
+
+```markdown
+---
+title: "Lecture 5: Heat conduction"
+author: Jane Doe
+date: Winter term 2026/27
+format: slides
+bibliography: [sources/lecture.bib]
+citation-style: authoryear
+---
+
+# Conduction
+```
+
+`mark2tex lecture5.md` then builds `lecture5-slides.pdf` with that title and
+bibliography. Options on the command line take precedence, so
+`mark2tex lecture5.md --format handout` builds the handout from the same file,
+and `--instructor` or `--speaker-notes` select a variant as before. The block
+accepts `title`, `author`, `date`, `format`, `paper`, `language`,
+`font-size`, `template`, `title-image`, `toc`, `numbered`, `writing-margin`,
+`no-footer`, `slide-level`, `h1`, `bibliography`, `no-bibliography` and
+`citation-style`, with the same values as the options. Paths are relative to
+the Markdown file. `bibliography` adds its files to `$MARK2TEX_BIBLIOGRAPHY`
+and to any `--bibliography`.
+
+The block reads a small part of YAML: `key: value`, quoted strings,
+`true`/`false`, lists as `[a, b]` or as `- item` lines, and `#` comments.
+The CLI reports a malformed block with its line and names keys it does not
+use, so a typo such as `titel:` does not go unnoticed. In `--watch` mode, a
+changed title or layout setting is picked up with the next build; a change
+that renames the PDF or switches the template needs a new `--watch`.
+`\mdinput` skips the block, so the same file also works as a chapter of a
+LaTeX project.
+
 ### Use a complete LaTeX template
 
 The commented examples show how a template can read CLI options and turn
