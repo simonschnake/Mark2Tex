@@ -155,7 +155,7 @@ local core = {}
 
 
 
-local CACHE_VERSION = "v23"
+local CACHE_VERSION = "v24"
 
 local function copy_table(value)
    if type(value) ~= "table" then
@@ -1597,6 +1597,14 @@ package.preload["mark2tex.math"] = function(...)
 local delimiters = require("mark2tex.delimiters")
 local spans = require("mark2tex.spans")
 local nodes = require("mark2tex.nodes")
+local placeholders = require("mark2tex.tokens")
+
+
+
+
+
+
+
 
 
 
@@ -1630,16 +1638,13 @@ local math_parser = {}
 
 
 
-local TOKEN_START = string.char(30) .. "M"
+
+
 local TOKEN_END = string.char(31)
 
-local function token(index)
-   return TOKEN_START .. tostring(index) .. TOKEN_END
-end
-
 local function add_token(tokens, node)
-   tokens[#tokens + 1] = node
-   return token(#tokens)
+   tokens.nodes[#tokens.nodes + 1] = node
+   return placeholders.make(tokens.prefix, #tokens.nodes)
 end
 
 local function warn(warnings, kind, delimiter)
@@ -1656,7 +1661,7 @@ end
 function math_parser.protect_inlines(input, options)
    options = options or {}
    local allow_display = options.allow_display ~= false
-   local tokens = {}
+   local tokens = { prefix = placeholders.prefix(input, "M"), nodes = {} }
    local warnings = {}
    local output = {}
    local index = 1
@@ -1749,8 +1754,9 @@ local function expand_node(node, tokens)
    if type(content) == "string" then
       local result = {}
       local position = 1
+      local pattern = tokens.prefix:gsub("%p", "%%%0") .. "(%d+)" .. TOKEN_END
       while true do
-         local first, last, number = content:find(TOKEN_START .. "(%d+)" .. TOKEN_END, position)
+         local first, last, number = content:find(pattern, position)
          if not first then
             if position <= #content then
                result[#result + 1] = copy_with_content(node, content:sub(position))
@@ -1760,7 +1766,7 @@ local function expand_node(node, tokens)
          if first > position then
             result[#result + 1] = copy_with_content(node, content:sub(position, first - 1))
          end
-         result[#result + 1] = tokens[tonumber(number)]
+         result[#result + 1] = tokens.nodes[tonumber(number)]
          position = last + 1
       end
       return result

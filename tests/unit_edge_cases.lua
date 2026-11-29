@@ -145,9 +145,13 @@ return function(luaunit)
 
 	-- Source that already contains a placeholder prefix gets a longer one.
 	function test_placeholder_prefix_avoids_markers_in_the_source()
-		local marker = string.char(30)
-		for _, kind in ipairs({ "L", "F" }) do
-			local text = helpers.transform("A " .. marker .. kind .. " B $x$, [link](https://example.org) and note[^n].\n\n[^n]: Note.\n")
+		-- Text shaped exactly like the first placeholder of the math (M), link (L)
+		-- and footnote (F) passes must survive unchanged.
+		for _, kind in ipairs({ "M", "L", "F" }) do
+			local fake = string.char(30) .. kind .. "1" .. string.char(31)
+			local text = helpers.transform("A " .. fake .. " B $x$, [link](https://example.org) and note[^n].\n\n[^n]: Note.\n")
+			luaunit.assertEquals(text:find("A " .. fake .. " B", 1, true) ~= nil, true)
+			luaunit.assertEquals(helpers.transform("Only " .. fake .. " here.\n"):find("Only " .. fake .. " here.", 1, true) ~= nil, true)
 			luaunit.assertEquals(text:find("$x$", 1, true) ~= nil, true)
 			luaunit.assertEquals(text:find("{https://example.org}}{link}", 1, true) ~= nil, true)
 			luaunit.assertEquals(text:find("\\footnote{", 1, true) ~= nil, true)

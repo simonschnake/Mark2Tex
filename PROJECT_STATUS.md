@@ -98,7 +98,7 @@ erhalten.
 - Ein `#` in Prosa und Überschriften wird als `\#` ausgegeben. Ein
   einzelner Backslash am Ende einer Überschrift bleibt sichtbar. Interne
   Fußnoten-Platzhalter werden auch neben unvollständigen optionalen
-  TeX-Argumenten aufgelöst. Die Cache-Versionskennung steht bei v23.
+  TeX-Argumenten aufgelöst. Die Cache-Versionskennung steht bei v24.
 - Listen als echte Container: Ein Listenpunkt enthält Blöcke (weitere
   Absätze, Code-Fences, Zitate, Tabellen, Display-Mathematik, verschachtelte
   Listen, Fußnoten- und Linkdefinitionen). Fortsetzungszeilen gehören zum

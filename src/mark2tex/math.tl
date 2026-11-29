@@ -1,6 +1,7 @@
 local delimiters = require("mark2tex.delimiters")
 local spans = require("mark2tex.spans")
 local nodes = require("mark2tex.nodes")
+local placeholders = require("mark2tex.tokens")
 local type diagnostics = require("mark2tex.diagnostics")
 
 local type Inline = nodes.Inline
@@ -25,25 +26,29 @@ local record Warning is diagnostics.Issue
 	delimiter: string
 end
 
+-- The math placeholders of one pass. The prefix comes from tokens.prefix, so
+-- text in the source that looks like a placeholder is never replaced.
+local record Tokens
+	prefix: string
+	nodes: {Inline}
+end
+
 -- Types are exported as aliases: nested records would emit runtime tables.
 local record math_parser
 	type Options = Options
+	type Tokens = Tokens
 	type WarningCategory = WarningCategory
 	type WarningKind = WarningKind
 	type Warning = Warning
-	expand_tokens: function({Inline}, {Inline}): {Inline}
+	expand_tokens: function({Inline}, Tokens): {Inline}
 end
 
-local TOKEN_START = string.char(30) .. "M"
+-- The character tokens.make closes a placeholder with.
 local TOKEN_END = string.char(31)
 
-local function token(index: integer): string
-	return TOKEN_START .. tostring(index) .. TOKEN_END
-end
-
-local function add_token(tokens: {Inline}, node: Inline): string
-	tokens[#tokens + 1] = node
-	return token(#tokens)
+local function add_token(tokens: Tokens, node: Inline): string
+	tokens.nodes[#tokens.nodes + 1] = node
+	return placeholders.make(tokens.prefix, #tokens.nodes)
 end
 
 local function warn(warnings: {Warning}, kind: WarningKind, delimiter: string)
@@ -57,10 +62,10 @@ end
 -- Protect math before the general inline grammar runs.  This keeps Markdown
 -- markers inside math literal and lets malformed delimiters coexist with other
 -- inline constructs instead of making the entire line fall back to plain text.
-function math_parser.protect_inlines(input: string, options?: Options): string, {Inline}, {Warning}
+function math_parser.protect_inlines(input: string, options?: Options): string, Tokens, {Warning}
 	options = options or {}
 	local allow_display = options.allow_display ~= false
-	local tokens: {Inline} = {}
+	local tokens: Tokens = { prefix = placeholders.prefix(input, "M"), nodes = {} }
 	local warnings: {Warning} = {}
 	local output: {string} = {}
 	local index = 1
@@ -148,13 +153,14 @@ end
 
 -- Split every node with string content at the math tokens and descend into
 -- inline containers. Link and footnote nodes are only inserted afterwards.
-local function expand_node(node: Inline, tokens: {Inline}): {Inline}
+local function expand_node(node: Inline, tokens: Tokens): {Inline}
 	local content = nodes.content(node)
 	if content is string then
 		local result: {Inline} = {}
 		local position = 1
+		local pattern = tokens.prefix:gsub("%p", "%%%0") .. "(%d+)" .. TOKEN_END
 		while true do
-			local first, last, number = content:find(TOKEN_START .. "(%d+)" .. TOKEN_END, position)
+			local first, last, number = content:find(pattern, position)
 			if not first then
 				if position <= #content then
 					result[#result + 1] = copy_with_content(node, content:sub(position))
@@ -164,7 +170,7 @@ local function expand_node(node: Inline, tokens: {Inline}): {Inline}
 			if first > position then
 				result[#result + 1] = copy_with_content(node, content:sub(position, first - 1))
 			end
-			result[#result + 1] = tokens[tonumber(number) as integer]
+			result[#result + 1] = tokens.nodes[tonumber(number) as integer]
 			position = last + 1
 		end
 		return result
@@ -176,7 +182,7 @@ local function expand_node(node: Inline, tokens: {Inline}): {Inline}
 	return { node }
 end
 
-function math_parser.expand_tokens(ast: {Inline}, tokens: {Inline}): {Inline}
+function math_parser.expand_tokens(ast: {Inline}, tokens: Tokens): {Inline}
 	local expanded: {Inline} = {}
 	for _, node in ipairs(ast) do
 		local replacement = expand_node(node, tokens)
