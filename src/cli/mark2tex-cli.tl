@@ -159,7 +159,8 @@ bibliography, no-bibliography, citation-style.
 A standard template is a folder with a template.yaml in
 $MARK2TEX_TEMPLATES or ~/.config/mark2tex/templates. It names a LaTeX file
 per format (text, handout, slides), TeX and font search folders (texinputs,
-fonts) and defaults for the keys above:
+fonts; $NAME and ${NAME} come from the environment, and a folder under an
+unset variable is left out) and defaults for the keys above:
 
   description: Lectures in the house style
   slides: slides.tex
@@ -703,6 +704,23 @@ local function template_directories(): {string}
 	return directories
 end
 
+-- $NAME and ${NAME} in a template.yaml path, from the environment; nil when
+-- one of them is unset or empty, so an optional search folder drops out.
+local function expand_variables(path: string): string
+	local missing = false
+	local function value(name: string): string
+		local found = os.getenv(name)
+		if not found or found == "" then
+			missing = true
+			return ""
+		end
+		return found
+	end
+	local expanded = path:gsub("%${([%w_]+)}", value):gsub("%$([%a_][%w_]*)", value)
+	if missing then return nil end
+	return expanded
+end
+
 -- A directory, keeping a trailing // (search below it, as kpathsea does).
 local function search_directory(path: string, base: string): string
 	local recursive = path:match("//$") ~= nil
@@ -757,12 +775,19 @@ local function apply_template(options: Options, root: string)
 		local kind = TEMPLATE_KEYS[key]
 		if kind == "file" then
 			if not setting is string then fail(("%s: key %s expects a .tex file or stix"):format(file, key)) end
-			options.template_files[key] = setting == "stix" and "stix" or search_directory(setting as string, directory)
+			local path = expand_variables(setting as string)
+			if not path then fail(("%s: key %s uses an unset environment variable: %s"):format(file, key, setting as string)) end
+			options.template_files[key] = path == "stix" and "stix" or search_directory(path, directory)
 		elseif kind == "directories" then
 			if setting is boolean then fail(("%s: key %s expects a folder or a list of folders"):format(file, key)) end
 			local list: {string} = setting is string and { setting } or setting as {string}
 			local target = key == "fonts" and options.template_fonts or options.template_paths
-			for _, entry in ipairs(list) do target[#target + 1] = search_directory(entry, directory) end
+			for _, entry in ipairs(list) do
+				-- A folder under an unset variable is left out: TeX may find the
+				-- files elsewhere, e.g. in an installed tree.
+				local path = expand_variables(entry)
+				if path then target[#target + 1] = search_directory(path, directory) end
+			end
 		elseif key == "template" then
 			fail(file .. ": a template cannot name another template")
 		elseif kind ~= "text" then

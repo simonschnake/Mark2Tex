@@ -1188,11 +1188,12 @@ write(house .. "/template.yaml", table.concat({
 	"description: House style for tests",
 	"text: article.tex",
 	"handout: stix",
-	"texinputs: [" .. style_dir .. "]",
+	-- The style folder comes from the environment; an unset variable drops out.
+	"texinputs: [${HOUSE_STYLE}, $UNSET_HOUSE_VARIABLE/x]",
 	"author: House Author",
 	"title: House Title",
 }, "\n") .. "\n")
-local with_templates = env .. "MARK2TEX_TEMPLATES=" .. quote(templates) .. " "
+local with_templates = env .. "MARK2TEX_TEMPLATES=" .. quote(templates) .. " HOUSE_STYLE=" .. quote(style_dir) .. " "
 local function templated(arguments)
 	return sh(with_templates .. quote(cli) .. " " .. arguments)
 end
@@ -1216,7 +1217,7 @@ test("takes a standard template by name or folder on the command line", function
 	write(work .. "/plain-housed.md", "Plain text.\n")
 	local code, out = templated("plain-housed.md --template house")
 	assert(code == 0 and pdf_text(work .. "/plain-housed.pdf"):find("House layout", 1, true), out)
-	code, out = mark2tex("plain-housed.md --template " .. quote(house) .. " -o folder.pdf")
+	code, out = templated("plain-housed.md --template " .. quote(house) .. " -o folder.pdf")
 	assert(code == 0 and pdf_text(work .. "/folder.pdf"):find("House layout", 1, true), out)
 end)
 
@@ -1236,6 +1237,9 @@ test("reports missing and incomplete standard templates", function()
 	write(broken .. "/template.yaml", "template: house\n")
 	code, out = templated("plain-housed.md --template broken")
 	assert(code == 2 and out:find("a template cannot name another template", 1, true), out)
+	write(broken .. "/template.yaml", "text: ${UNSET_HOUSE_VARIABLE}/a.tex\n")
+	code, out = templated("plain-housed.md --template broken")
+	assert(code == 2 and out:find("key text uses an unset environment variable", 1, true), out)
 end)
 
 test("lists the standard templates", function()
