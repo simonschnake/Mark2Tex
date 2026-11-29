@@ -2588,10 +2588,13 @@ content = parse_content(element.content, nil, true), }
          block = parsed
       elseif element.type == "paragraph" then
          block = nodes.paragraph(parse_content(element.content))
-      else
+      elseif element.type == "blank" or element.type == "horizontal_rule" or element.type == "latex" or element.type == "code" or element.type == "display_math" or element.type == "image" or element.type == "slide_break" or element.type == "slide_pause" or element.type == "slide_note" or element.type == "slide_footer" then
 
 
          block = element
+      else
+
+         error("unexpected " .. element.type .. " block")
       end
       result[#result + 1] = block
    end
@@ -2678,7 +2681,8 @@ local function parse(str, config, source_id)
       local blocks = collect_definitions(parse_blocks(normalize_input(definition), false, true), context, warnings, true)
       return nodes.footnote_blocks(add_inline_nodes(blocks, warnings, context, true), label)
    end
-   local inline_ast = add_inline_nodes(block_ast, warnings, context)
+   local document = { comments = comment_tokens, warnings = warnings }
+   for index, block in ipairs(add_inline_nodes(block_ast, warnings, context)) do document[index] = block end
 
    for _, entry in ipairs(context.reference_order) do
       if not entry.used then
@@ -2687,9 +2691,7 @@ message = "unused link definition [" .. entry.label .. "]; omitted", }
          warnings[#warnings + 1] = unused
       end
    end
-   inline_ast.warnings = warnings
-   inline_ast.comments = comment_tokens
-   return inline_ast
+   return document
 end
 
 return parse
@@ -4051,23 +4053,66 @@ end
 
 
 
-local function cell_length(value)
-   if type(value) == "string" then
-      local _, count = value:gsub("[^\128-\191]", "")
-      return count
-   end
+local function text_length(text)
+   local _, count = text:gsub("[^\128-\191]", "")
+   return count
+end
+
+local inline_length
+local block_length
+
+local function cell_length(list)
    local length = 0
-   for _, child in ipairs(value) do
-      if type(child) == "string" then
-         length = length + cell_length(child)
-      else
-         local content = nodes.content(child)
-         if content then
-            length = length + cell_length(content)
-         end
-      end
-   end
+   for _, node in ipairs(list) do length = length + inline_length(node) end
    return length
+end
+
+local function blocks_length(list)
+   local length = 0
+   for _, node in ipairs(list) do length = length + block_length(node) end
+   return length
+end
+
+inline_length = function(node)
+   if node.type == "text" then return text_length(node.content)
+   elseif node.type == "verbatim" then return text_length(node.content)
+   elseif node.type == "latex_cmd" then return text_length(node.content)
+   elseif node.type == "citation" then return text_length(node.content)
+   elseif node.type == "inline_math" then return text_length(node.content)
+   elseif node.type == "display_math" then return text_length(node.content)
+   elseif node.type == "literal" then return text_length(node.content)
+   elseif node.type == "bold" then return cell_length(node.content)
+   elseif node.type == "italic" then return cell_length(node.content)
+   elseif node.type == "strikethrough" then return cell_length(node.content)
+   elseif node.type == "link" then return cell_length(node.content)
+   elseif node.type == "other" then return cell_length(node.content)
+   elseif node.type == "paren_citation" then
+      local length = 0
+      for _, key in ipairs(node.content) do length = length + text_length(key) end
+      return length
+   elseif node.type == "footnote" then
+      if node.blocks then return blocks_length(node.blocks) end
+      return node.content and cell_length(node.content) or 0
+   end
+
+   return 0
+end
+
+block_length = function(node)
+   if node.type == "paragraph" then return cell_length(node.content)
+   elseif node.type == "header" then return cell_length(node.content)
+   elseif node.type == "blank" then return text_length(node.content)
+   elseif node.type == "latex" then return text_length(node.content)
+   elseif node.type == "display_math" then return text_length(node.content)
+   elseif node.type == "blockquote" then return blocks_length(node.content)
+   elseif node.type == "list" then
+      local length = 0
+      for _, item in ipairs(node.content) do length = length + blocks_length(item.content) end
+      return length
+   end
+
+
+   return 0
 end
 
 local function table_columns(ast)
@@ -4141,9 +4186,13 @@ local function has_verbatim(blocks)
       if node.type == "code" or
          (node.type == "latex" and node.content:find("\\begin{verbatim", 1, true)) or
          (node.type == "blockquote" and has_verbatim(node.content)) or
-         (node.type == "list" and has_verbatim(node.content)) or
          (node.type == "list_item" and has_verbatim(node.content)) then
          return true
+      end
+      if node.type == "list" then
+         for _, item in ipairs(node.content) do
+            if has_verbatim(item.content) then return true end
+         end
       end
    end
    return false
@@ -4153,23 +4202,20 @@ end
 
 
 
-
-
-local walk
+local write_inline
+local write_block
 
 local function walk_nodes(list, out, config)
    for _, node in ipairs(list) do
-      walk(node, out, config)
+      write_inline(node, out, config)
    end
 end
 
 
-local function wrapped(command)
-   return function(ast, out, config)
-      emit(out, command, "{")
-      walk_nodes(nodes.content(ast), out, config)
-      emit(out, "}")
-   end
+local function wrap(command, content, out, config)
+   emit(out, command, "{")
+   walk_nodes(content, out, config)
+   emit(out, "}")
 end
 
 local function write_header(ast, out, config)
@@ -4274,14 +4320,6 @@ local function write_table(ast, out, config)
    emit(out, "\n\\bottomrule\n\\end{tabularx}\n\\par\\addvspace{\\medskipamount}")
 end
 
-local function write_other(ast, out, config)
-   walk_nodes(ast.content, out, config)
-end
-
-local function write_paragraph(ast, out, config)
-   walk_nodes(ast.content, out, config)
-end
-
 local function write_paren_citation(ast, out, config)
    emit(out, "\\", config.paren_citation)
    if ast.locator then emit(out, "[", ast.locator, "]") end
@@ -4341,87 +4379,97 @@ local function write_display_math(ast, out)
    emit(out, "\\[", ast.content, "\\]")
 end
 
-local function raw(prefix, suffix)
-   return function(ast, out)
-      emit(out, prefix, nodes.content(ast), suffix)
+write_inline = function(node, out, config)
+   if node.type == "text" then emit(out, write_text(node.content))
+   elseif node.type == "bold" then wrap("\\textbf", node.content, out, config)
+   elseif node.type == "italic" then wrap("\\emph", node.content, out, config)
+   elseif node.type == "strikethrough" then wrap("\\sout", node.content, out, config)
+   elseif node.type == "verbatim" then emit(out, "\\texttt{", write_inline_code(node.content), "}")
+   elseif node.type == "latex_cmd" then emit(out, node.content)
+   elseif node.type == "inline_math" then emit(out, node.content)
+   elseif node.type == "citation" then emit(out, "\\", config.citation, "{", node.content, "}")
+   elseif node.type == "paren_citation" then write_paren_citation(node, out, config)
+   elseif node.type == "display_math" then write_display_math(node, out)
+   elseif node.type == "link" then write_link(node, out, config)
+   elseif node.type == "footnote" then write_footnote(node, out, config)
+   elseif node.type == "literal" then write_literal(node, out)
+   elseif node.type == "other" then walk_nodes(node.content, out, config)
+   elseif node.type == "line_break" then emit(out, "\\\\\n")
+   elseif node.type == "inline_image" then write_inline_image(node, out)
    end
 end
 
-local function constant(text)
-   return function(_, out)
-      emit(out, text)
+
+
+write_block = function(node, out, config)
+   if node.type == "paragraph" then walk_nodes(node.content, out, config)
+   elseif node.type == "blank" then emit(out, node.content)
+   elseif node.type == "header" then write_header(node, out, config)
+   elseif node.type == "list" then write_list(node, out, config)
+   elseif node.type == "blockquote" then write_blockquote(node, out, config)
+   elseif node.type == "table" then write_table(node, out, config)
+   elseif node.type == "latex" then emit(out, "\n", node.content)
+   elseif node.type == "code" then emit(out, "\n\\begin{verbatim}\n", node.content, "\\end{verbatim}")
+   elseif node.type == "display_math" then write_display_math(node, out)
+   elseif node.type == "image" then write_image(node, out)
+   elseif node.type == "horizontal_rule" then
+      emit(out, "\n\\par\\addvspace{\\medskipamount}\n\\noindent\\rule{\\linewidth}{0.4pt}\n\\par\\addvspace{\\medskipamount}")
+   elseif node.type == "slide_frame" then write_slide_frame(node, out, config)
+   elseif node.type == "slide_pause" then emit(out, "\n\\par\\pause\n")
+   elseif node.type == "slide_paragraph" then emit(out, "\n\\par\n")
+   elseif node.type == "slide_subheading" then write_slide_subheading(node, out, config)
+   elseif node.type == "lecture_annotations" then write_lecture_annotations(node, out)
+   else
+      error("Unknown type: " .. node.type)
    end
 end
 
+local inline_links
+local block_links
 
-local WRITERS = {
-   header = write_header,
-   slide_frame = write_slide_frame,
-   slide_pause = constant("\n\\par\\pause\n"),
-   slide_subheading = write_slide_subheading,
-   lecture_annotations = write_lecture_annotations,
-   slide_paragraph = constant("\n\\par\n"),
-   horizontal_rule = constant("\n\\par\\addvspace{\\medskipamount}\n\\noindent\\rule{\\linewidth}{0.4pt}\n\\par\\addvspace{\\medskipamount}"),
-   image = write_image,
-   inline_image = write_inline_image,
-   line_break = constant("\\\\\n"),
-   latex = raw("\n", ""),
-   list = write_list,
-   code = raw("\n\\begin{verbatim}\n", "\\end{verbatim}"),
-   blockquote = write_blockquote,
-   table = write_table,
-   other = write_other,
-   paragraph = write_paragraph,
-   blank = function(ast, out)
-      emit(out, (ast).content)
-   end,
-   paren_citation = write_paren_citation,
-   link = write_link,
-   footnote = write_footnote,
-   literal = write_literal,
-   verbatim = function(ast, out)
-      emit(out, "\\texttt{", write_inline_code(nodes.content(ast)), "}")
-   end,
-   inline_math = raw("", ""),
-   latex_cmd = raw("", ""),
-   display_math = write_display_math,
-   italic = wrapped("\\emph"),
-   bold = wrapped("\\textbf"),
-   strikethrough = wrapped("\\sout"),
-   text = function(ast, out)
-      emit(out, write_text(nodes.content(ast)))
-   end,
-}
-
-
-WRITERS.citation = function(ast, out, config)
-   emit(out, "\\", config.citation, "{", nodes.content(ast), "}")
-end
-
-walk = function(ast, out, config)
-   local writer = WRITERS[ast.type]
-   if not writer then
-      error("Unknown type: " .. ast.type)
-   end
-   writer(ast, out, config)
-end
-
-local contains_links
-
-contains_links = function(list)
+local function any_inline_links(list)
    for _, node in ipairs(list) do
+      if inline_links(node) then return true end
+   end
+   return false
+end
 
-      if not (type(node) == "string") then
-         if node.type == "link" then return true end
-         local content = nodes.content(node)
-         if type(content) == "table" and contains_links(content) then return true end
-         if node.type == "slide_frame" and node.title and contains_links(node.title) then return true end
-         if node.type == "table" then
-            for _, cell in ipairs(node.headers) do if contains_links(cell) then return true end end
-            for _, row in ipairs(node.rows) do
-               for _, cell in ipairs(row) do if contains_links(cell) then return true end end
-            end
-         end
+local function any_block_links(list)
+   for _, node in ipairs(list) do
+      if block_links(node) then return true end
+   end
+   return false
+end
+
+inline_links = function(node)
+   if node.type == "link" then return true
+   elseif node.type == "bold" then return any_inline_links(node.content)
+   elseif node.type == "italic" then return any_inline_links(node.content)
+   elseif node.type == "strikethrough" then return any_inline_links(node.content)
+   elseif node.type == "other" then return any_inline_links(node.content)
+   elseif node.type == "footnote" then
+      if node.blocks then return any_block_links(node.blocks) end
+      return node.content ~= nil and any_inline_links(node.content)
+   end
+   return false
+end
+
+block_links = function(node)
+   if node.type == "paragraph" then return any_inline_links(node.content)
+   elseif node.type == "header" then return any_inline_links(node.content)
+   elseif node.type == "slide_subheading" then return any_inline_links(node.content)
+   elseif node.type == "blockquote" then return any_block_links(node.content)
+   elseif node.type == "list_item" then return any_block_links(node.content)
+   elseif node.type == "list" then
+      for _, item in ipairs(node.content) do
+         if any_block_links(item.content) then return true end
+      end
+   elseif node.type == "slide_frame" then
+      return any_block_links(node.content) or (node.title ~= nil and any_inline_links(node.title))
+   elseif node.type == "table" then
+      for _, cell in ipairs(node.headers) do if any_inline_links(cell) then return true end end
+      for _, row in ipairs(node.rows) do
+         for _, cell in ipairs(row) do if any_inline_links(cell) then return true end end
       end
    end
    return false
@@ -4430,12 +4478,12 @@ end
 write_blocks = function(ast, config, nested, comment_tokens)
    local out = { parts = {} }
    for _, node in ipairs(ast) do
-      walk(node, out, config)
+      write_block(node, out, config)
    end
 
 
    local result = comments.restore(table.concat(out.parts):sub(2), comment_tokens)
-   if not nested and contains_links(ast) then
+   if not nested and any_block_links(ast) then
       result = "\\ifcsname hyper@normalise\\endcsname\\else\\PackageError{mark2tex}{Markdown links require hyperref}{Load \\string\\usepackage{hyperref} in the document preamble.}\\fi\n" .. result
    end
    return result

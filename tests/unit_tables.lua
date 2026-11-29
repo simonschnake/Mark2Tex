@@ -24,4 +24,9 @@ return function(t)
    t.assertNotNil(spec:find('>{\\centering\\arraybackslash}X>{\\raggedleft\\arraybackslash}X', 1, true))
   end
  end
+ function test_table_footnote_blocks_count_toward_the_width()
+  -- Every kind of block a footnote can hold adds its text to the column.
+  local spec = preamble("| A | B |\n| --- | --- |\n| x[^n] | y |\n\n[^n]: Note text\n\n    # Head\n\n    \\begin{center}\n    c\n    \\end{center}\n\n    $$\n    m\n    $$\n\n    > quoted\n\n    - item\n\n    ![i](p.png)\n")
+  t.assertNotNil(spec:find("@{}>{\\raggedright\\arraybackslash}X>{\\raggedright\\arraybackslash}p{", 1, true))
+ end
 end

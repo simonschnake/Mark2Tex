@@ -23,7 +23,7 @@ local nodes = require("mark2tex.nodes")
 local type Config = require("mark2tex.default_config")
 
 local type Block = nodes.Block
-local type Any = nodes.Any
+local type Inline = nodes.Inline
 local type Document = nodes.Document
 local type CommentToken = comments.Token
 
@@ -49,23 +49,66 @@ end
 -- Estimate displayed text from inline nodes, excluding Markdown formatting.
 -- TeX commands/math are deliberately conservative: their source length is only
 -- an approximation of their typeset width. Footnotes in a cell count as well.
-local function cell_length(value: string | {Any | string}): integer
-	if value is string then
-		local _, count = value:gsub("[^\128-\191]", "")
-		return count
-	end
+local function text_length(text: string): integer
+	local _, count = text:gsub("[^\128-\191]", "")
+	return count
+end
+
+local inline_length: function(Inline): integer
+local block_length: function(Block): integer
+
+local function cell_length(list: {Inline}): integer
 	local length = 0
-	for _, child in ipairs(value) do
-		if child is string then
-			length = length + cell_length(child)
-		else
-			local content = nodes.content(child)
-			if content then
-				length = length + cell_length(content)
-			end
-		end
-	end
+	for _, node in ipairs(list) do length = length + inline_length(node) end
 	return length
+end
+
+local function blocks_length(list: {Block}): integer
+	local length = 0
+	for _, node in ipairs(list) do length = length + block_length(node) end
+	return length
+end
+
+inline_length = function(node: Inline): integer
+	if node is nodes.Text then return text_length(node.content)
+	elseif node is nodes.Verbatim then return text_length(node.content)
+	elseif node is nodes.LatexCmd then return text_length(node.content)
+	elseif node is nodes.Citation then return text_length(node.content)
+	elseif node is nodes.InlineMath then return text_length(node.content)
+	elseif node is nodes.DisplayMath then return text_length(node.content)
+	elseif node is nodes.Literal then return text_length(node.content)
+	elseif node is nodes.Bold then return cell_length(node.content)
+	elseif node is nodes.Italic then return cell_length(node.content)
+	elseif node is nodes.Strikethrough then return cell_length(node.content)
+	elseif node is nodes.Link then return cell_length(node.content)
+	elseif node is nodes.Other then return cell_length(node.content)
+	elseif node is nodes.ParenCitation then
+		local length = 0
+		for _, key in ipairs(node.content) do length = length + text_length(key) end
+		return length
+	elseif node is nodes.Footnote then
+		if node.blocks then return blocks_length(node.blocks) end
+		return node.content and cell_length(node.content) or 0
+	end
+	-- Line breaks and images have no text.
+	return 0
+end
+
+block_length = function(node: Block): integer
+	if node is nodes.Paragraph then return cell_length(node.content)
+	elseif node is nodes.Header then return cell_length(node.content)
+	elseif node is nodes.Blank then return text_length(node.content)
+	elseif node is nodes.Latex then return text_length(node.content)
+	elseif node is nodes.DisplayMath then return text_length(node.content)
+	elseif node is nodes.Blockquote then return blocks_length(node.content)
+	elseif node is nodes.List then
+		local length = 0
+		for _, item in ipairs(node.content) do length = length + blocks_length(item.content) end
+		return length
+	end
+	-- Tables, images and rules count as nothing. The footnotes this measures
+	-- hold no slide nodes, and their code is inline (see parse).
+	return 0
 end
 
 local function table_columns(ast: nodes.Table): string
@@ -139,35 +182,36 @@ local function has_verbatim(blocks: {Block}): boolean
 		if node is nodes.Code
 			or (node is nodes.Latex and node.content:find("\\begin{verbatim", 1, true))
 			or (node is nodes.Blockquote and has_verbatim(node.content))
-			or (node is nodes.List and has_verbatim(node.content as {Block}))
 			or (node is nodes.ListItem and has_verbatim(node.content)) then
 			return true
+		end
+		if node is nodes.List then
+			for _, item in ipairs(node.content) do
+				if has_verbatim(item.content) then return true end
+			end
 		end
 	end
 	return false
 end
 
 --------------------
--- One writer per node type, dispatched on the type field
+-- One writer per node type
 --------------------
 
-local type Handler = function(node: Any, out: Buffer, config: Config)
+local write_inline: function(node: Inline, out: Buffer, config: Config)
+local write_block: function(node: Block, out: Buffer, config: Config)
 
-local walk: function(ast: Any, out: Buffer, config: Config)
-
-local function walk_nodes(list: {Any}, out: Buffer, config: Config)
+local function walk_nodes(list: {Inline}, out: Buffer, config: Config)
 	for _, node in ipairs(list) do
-		walk(node, out, config)
+		write_inline(node, out, config)
 	end
 end
 
 -- Wrap inline content in a TeX command.
-local function wrapped(command: string): Handler
-	return function(ast: Any, out: Buffer, config: Config)
-		emit(out, command, "{")
-		walk_nodes(nodes.content(ast) as {Any}, out, config)
-		emit(out, "}")
-	end
+local function wrap(command: string, content: {Inline}, out: Buffer, config: Config)
+	emit(out, command, "{")
+	walk_nodes(content, out, config)
+	emit(out, "}")
 end
 
 local function write_header(ast: nodes.Header, out: Buffer, config: Config)
@@ -272,14 +316,6 @@ local function write_table(ast: nodes.Table, out: Buffer, config: Config)
 	emit(out, "\n\\bottomrule\n\\end{tabularx}\n\\par\\addvspace{\\medskipamount}")
 end
 
-local function write_other(ast: nodes.Other, out: Buffer, config: Config)
-	walk_nodes(ast.content, out, config)
-end
-
-local function write_paragraph(ast: nodes.Paragraph, out: Buffer, config: Config)
-	walk_nodes(ast.content, out, config)
-end
-
 local function write_paren_citation(ast: nodes.ParenCitation, out: Buffer, config: Config)
 	emit(out, "\\", config.paren_citation)
 	if ast.locator then emit(out, "[", ast.locator, "]") end
@@ -339,87 +375,97 @@ local function write_display_math(ast: nodes.DisplayMath, out: Buffer)
 	emit(out, "\\[", ast.content, "\\]")
 end
 
-local function raw(prefix: string, suffix: string): Handler
-	return function(ast: Any, out: Buffer)
-		emit(out, prefix, nodes.content(ast) as string, suffix)
+write_inline = function(node: Inline, out: Buffer, config: Config)
+	if node is nodes.Text then emit(out, write_text(node.content))
+	elseif node is nodes.Bold then wrap("\\textbf", node.content, out, config)
+	elseif node is nodes.Italic then wrap("\\emph", node.content, out, config)
+	elseif node is nodes.Strikethrough then wrap("\\sout", node.content, out, config)
+	elseif node is nodes.Verbatim then emit(out, "\\texttt{", write_inline_code(node.content), "}")
+	elseif node is nodes.LatexCmd then emit(out, node.content)
+	elseif node is nodes.InlineMath then emit(out, node.content)
+	elseif node is nodes.Citation then emit(out, "\\", config.citation, "{", node.content, "}")
+	elseif node is nodes.ParenCitation then write_paren_citation(node, out, config)
+	elseif node is nodes.DisplayMath then write_display_math(node, out)
+	elseif node is nodes.Link then write_link(node, out, config)
+	elseif node is nodes.Footnote then write_footnote(node, out, config)
+	elseif node is nodes.Literal then write_literal(node, out)
+	elseif node is nodes.Other then walk_nodes(node.content, out, config)
+	elseif node is nodes.LineBreak then emit(out, "\\\\\n")
+	elseif node is nodes.InlineImage then write_inline_image(node, out)
 	end
 end
 
-local function constant(text: string): Handler
-	return function(_: Any, out: Buffer)
-		emit(out, text)
+-- slide_break, slide_note and slide_footer are consumed by lecture.structure,
+-- and list items are written by their list.
+write_block = function(node: Block, out: Buffer, config: Config)
+	if node is nodes.Paragraph then walk_nodes(node.content, out, config)
+	elseif node is nodes.Blank then emit(out, node.content)
+	elseif node is nodes.Header then write_header(node, out, config)
+	elseif node is nodes.List then write_list(node, out, config)
+	elseif node is nodes.Blockquote then write_blockquote(node, out, config)
+	elseif node is nodes.Table then write_table(node, out, config)
+	elseif node is nodes.Latex then emit(out, "\n", node.content)
+	elseif node is nodes.Code then emit(out, "\n\\begin{verbatim}\n", node.content, "\\end{verbatim}")
+	elseif node is nodes.DisplayMath then write_display_math(node, out)
+	elseif node is nodes.Image then write_image(node, out)
+	elseif node is nodes.HorizontalRule then
+		emit(out, "\n\\par\\addvspace{\\medskipamount}\n\\noindent\\rule{\\linewidth}{0.4pt}\n\\par\\addvspace{\\medskipamount}")
+	elseif node is nodes.SlideFrame then write_slide_frame(node, out, config)
+	elseif node is nodes.SlidePause then emit(out, "\n\\par\\pause\n")
+	elseif node is nodes.SlideParagraph then emit(out, "\n\\par\n")
+	elseif node is nodes.SlideSubheading then write_slide_subheading(node, out, config)
+	elseif node is nodes.LectureAnnotations then write_lecture_annotations(node, out)
+	else
+		error("Unknown type: " .. node.type)
 	end
 end
 
--- slide_break, slide_note and slide_footer are consumed by lecture.structure.
-local WRITERS: {string: Handler} = {
-	header = write_header as Handler,
-	slide_frame = write_slide_frame as Handler,
-	slide_pause = constant("\n\\par\\pause\n"),
-	slide_subheading = write_slide_subheading as Handler,
-	lecture_annotations = write_lecture_annotations as Handler,
-	slide_paragraph = constant("\n\\par\n"),
-	horizontal_rule = constant("\n\\par\\addvspace{\\medskipamount}\n\\noindent\\rule{\\linewidth}{0.4pt}\n\\par\\addvspace{\\medskipamount}"),
-	image = write_image as Handler,
-	inline_image = write_inline_image as Handler,
-	line_break = constant("\\\\\n"),
-	latex = raw("\n", ""),
-	list = write_list as Handler,
-	code = raw("\n\\begin{verbatim}\n", "\\end{verbatim}"),
-	blockquote = write_blockquote as Handler,
-	table = write_table as Handler,
-	other = write_other as Handler,
-	paragraph = write_paragraph as Handler,
-	blank = function(ast: Any, out: Buffer)
-		emit(out, (ast as nodes.Blank).content)
-	end,
-	paren_citation = write_paren_citation as Handler,
-	link = write_link as Handler,
-	footnote = write_footnote as Handler,
-	literal = write_literal as Handler,
-	verbatim = function(ast: Any, out: Buffer)
-		emit(out, "\\texttt{", write_inline_code(nodes.content(ast) as string), "}")
-	end,
-	inline_math = raw("", ""),
-	latex_cmd = raw("", ""),
-	display_math = write_display_math as Handler,
-	italic = wrapped("\\emph"),
-	bold = wrapped("\\textbf"),
-	strikethrough = wrapped("\\sout"),
-	text = function(ast: Any, out: Buffer)
-		emit(out, write_text(nodes.content(ast) as string))
-	end,
-}
+local inline_links: function(Inline): boolean
+local block_links: function(Block): boolean
 
--- citation uses the configured command, so it needs the config.
-WRITERS.citation = function(ast: Any, out: Buffer, config: Config)
-	emit(out, "\\", config.citation, "{", nodes.content(ast) as string, "}")
-end
-
-walk = function(ast: Any, out: Buffer, config: Config)
-	local writer = WRITERS[ast.type]
-	if not writer then
-		error("Unknown type: " .. ast.type)
-	end
-	writer(ast, out, config)
-end
-
-local contains_links: function(list: {Any | string}): boolean
-
-contains_links = function(list: {Any | string}): boolean
+local function any_inline_links(list: {Inline}): boolean
 	for _, node in ipairs(list) do
-		-- Strings are citation keys and hold no links.
-		if not (node is string) then
-			if node is nodes.Link then return true end
-			local content = nodes.content(node)
-			if content is {Any | string} and contains_links(content) then return true end
-			if node is nodes.SlideFrame and node.title and contains_links(node.title) then return true end
-			if node is nodes.Table then
-				for _, cell in ipairs(node.headers) do if contains_links(cell) then return true end end
-				for _, row in ipairs(node.rows) do
-					for _, cell in ipairs(row) do if contains_links(cell) then return true end end
-				end
-			end
+		if inline_links(node) then return true end
+	end
+	return false
+end
+
+local function any_block_links(list: {Block}): boolean
+	for _, node in ipairs(list) do
+		if block_links(node) then return true end
+	end
+	return false
+end
+
+inline_links = function(node: Inline): boolean
+	if node is nodes.Link then return true
+	elseif node is nodes.Bold then return any_inline_links(node.content)
+	elseif node is nodes.Italic then return any_inline_links(node.content)
+	elseif node is nodes.Strikethrough then return any_inline_links(node.content)
+	elseif node is nodes.Other then return any_inline_links(node.content)
+	elseif node is nodes.Footnote then
+		if node.blocks then return any_block_links(node.blocks) end
+		return node.content ~= nil and any_inline_links(node.content)
+	end
+	return false
+end
+
+block_links = function(node: Block): boolean
+	if node is nodes.Paragraph then return any_inline_links(node.content)
+	elseif node is nodes.Header then return any_inline_links(node.content)
+	elseif node is nodes.SlideSubheading then return any_inline_links(node.content)
+	elseif node is nodes.Blockquote then return any_block_links(node.content)
+	elseif node is nodes.ListItem then return any_block_links(node.content)
+	elseif node is nodes.List then
+		for _, item in ipairs(node.content) do
+			if any_block_links(item.content) then return true end
+		end
+	elseif node is nodes.SlideFrame then
+		return any_block_links(node.content) or (node.title ~= nil and any_inline_links(node.title))
+	elseif node is nodes.Table then
+		for _, cell in ipairs(node.headers) do if any_inline_links(cell) then return true end end
+		for _, row in ipairs(node.rows) do
+			for _, cell in ipairs(row) do if any_inline_links(cell) then return true end end
 		end
 	end
 	return false
@@ -428,12 +474,12 @@ end
 write_blocks = function(ast: {Block}, config: Config, nested: boolean, comment_tokens?: {CommentToken}): string
 	local out: Buffer = { parts = {} }
 	for _, node in ipairs(ast) do
-		walk(node, out, config)
+		write_block(node, out, config)
 	end
 
 	-- Every block starts with a newline; drop the one before the first block.
 	local result = comments.restore(table.concat(out.parts):sub(2), comment_tokens)
-	if not nested and contains_links(ast) then
+	if not nested and any_block_links(ast) then
 		result = "\\ifcsname hyper@normalise\\endcsname\\else\\PackageError{mark2tex}{Markdown links require hyperref}{Load \\string\\usepackage{hyperref} in the document preamble.}\\fi\n" .. result
 	end
 	return result

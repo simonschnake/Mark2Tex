@@ -113,10 +113,13 @@ add_inline_nodes = function(ast: {RawBlock}, warnings: {Issue}, context: InlineC
 			block = parsed
 		elseif element is nodes.RawParagraph then
 			block = nodes.paragraph(parse_content(element.content))
+		elseif element is nodes.Blank | nodes.HorizontalRule | nodes.Latex | nodes.Code | nodes.DisplayMath
+			| nodes.Image | nodes.SlideBreak | nodes.SlidePause | nodes.SlideNote | nodes.SlideFooter then
+			-- Leaf blocks without inline content are the same in both stages.
+			block = element
 		else
-			-- The remaining raw blocks have no inline content and are shared with
-			-- the parsed stage. Footnote definitions and div fences never get here.
-			block = element as Block
+			-- Definitions were collected and div fences selected before this.
+			error("unexpected " .. element.type .. " block")
 		end
 		result[#result + 1] = block
 	end
@@ -203,7 +206,8 @@ local function parse(str: string, config?: Config, source_id?: string): Document
 		local blocks = collect_definitions(parse_blocks(normalize_input(definition), false, true), context, warnings, true)
 		return nodes.footnote_blocks(add_inline_nodes(blocks, warnings, context, true), label)
 	end
-	local inline_ast = add_inline_nodes(block_ast, warnings, context) as Document
+	local document: Document = { comments = comment_tokens, warnings = warnings }
+	for index, block in ipairs(add_inline_nodes(block_ast, warnings, context)) do document[index] = block end
 	-- An unused definition may be a paragraph line that was meant as text.
 	for _, entry in ipairs(context.reference_order) do
 		if not entry.used then
@@ -212,9 +216,7 @@ local function parse(str: string, config?: Config, source_id?: string): Document
 			warnings[#warnings + 1] = unused
 		end
 	end
-	inline_ast.warnings = warnings
-	inline_ast.comments = comment_tokens
-	return inline_ast
+	return document
 end
 
 return parse
