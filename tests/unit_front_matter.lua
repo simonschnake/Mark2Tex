@@ -83,6 +83,16 @@ return function(luaunit)
 		luaunit.assertEquals(ast.warnings[1].line, 5)
 	end
 
+	function test_front_matter_reads_a_file_of_entries()
+		local metadata = front_matter.read("# A template\r\ntext: a.tex\r\ntexinputs:\r\n  - x\r\n  - y\r\n")
+		luaunit.assertEquals(metadata, { text = "a.tex", texinputs = { "x", "y" } })
+		local none, err, line = front_matter.read("text: a.tex\nnot an entry\n")
+		luaunit.assertEquals(none, nil)
+		luaunit.assertEquals(err, "expected key: value, got not an entry")
+		luaunit.assertEquals(line, 2)
+		luaunit.assertEquals(front_matter.read(""), {})
+	end
+
 	function test_parse_rejects_malformed_front_matter_with_its_location()
 		local ok, err = pcall(parse, "---\ntitle: A\noops\n---\n", default_config, "notes.md")
 		luaunit.assertEquals(ok, false)

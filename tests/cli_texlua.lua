@@ -13,7 +13,7 @@
 
 local GROUPS = {
 	"basics", "layout", "images", "variants", "bibliography", "no-bibliography",
-	"templates", "template-watch", "build-directories", "updates", "processes", "front-matter", "variants-at-once",
+	"templates", "template-watch", "build-directories", "updates", "processes", "front-matter", "variants-at-once", "standard-templates",
 }
 
 local root = arg[0]:match("^(.*)/tests/[^/]+$")
@@ -1002,8 +1002,8 @@ test("reports bad front matter and unused keys", function()
 	local bad = paper_dir .. "/bad.md"
 	for _, case in ipairs({
 		{ "---\ntitle: A\noops\n---\n", "bad.md:3: front matter: expected key: value, got oops" },
-		{ "---\nformat: poster\n---\n", "front matter key format expects one of text, handout, slides" },
-		{ "---\ntoc: maybe\n---\n", "front matter key toc expects true or false" },
+		{ "---\nformat: poster\n---\n", "front matter: key format expects one of text, handout, slides" },
+		{ "---\ntoc: maybe\n---\n", "front matter: key toc expects true or false" },
 		{ "---\nbibliography: missing.bib\n---\n", "bibliography file not found: " },
 		{ "---\ntemplate: missing.tex\n---\n", "template not found: " .. paper_dir .. "/missing.tex" },
 	}) do
@@ -1013,7 +1013,7 @@ test("reports bad front matter and unused keys", function()
 	end
 	write(bad, "---\ntitle: Fine\ntitel: typo\n---\n\nText.\n")
 	local code, out = mark2tex(quote(bad))
-	assert(code == 0 and out:find("front matter key titel is not used", 1, true), out)
+	assert(code == 0 and out:find("front matter: key titel is not used", 1, true), out)
 end)
 
 test("watch follows the front matter", function()
@@ -1160,6 +1160,90 @@ test("watches every variant and stops them together", function()
 	assert(ok, err)
 	assert(wait_for(function() return sh("kill -0 " .. pid) ~= 0 end, 5), "the watch survived SIGTERM")
 	assert(wait_for(no_tex_processes, 5), "latexmk -pvc survived SIGTERM")
+end)
+
+
+-- Standard templates ---------------------------------------------------------
+
+group("standard-templates")
+
+local templates = work .. "/my templates"
+local house = templates .. "/house"
+local style_dir = work .. "/house style"
+assert(lfs.mkdir(templates) and lfs.mkdir(house) and lfs.mkdir(style_dir))
+-- The layout finds its include file only through the template's texinputs.
+write(style_dir .. "/house-header.tex", "\\newcommand{\\HouseMark}{House layout}\n")
+write(house .. "/article.tex", [[
+\documentclass{article}
+\input{mark2tex-template.tex}
+\input{house-header.tex}
+\usepackage{mark2tex}
+\begin{document}
+\HouseMark: \MarkTwoTeXTitle\ by \MarkTwoTeXAuthor.
+\MarkTwoTeXContent
+\end{document}
+]])
+write(house .. "/template.yaml", table.concat({
+	"# A house style",
+	"description: House style for tests",
+	"text: article.tex",
+	"handout: stix",
+	"texinputs: [" .. style_dir .. "]",
+	"author: House Author",
+	"title: House Title",
+}, "\n") .. "\n")
+local with_templates = env .. "MARK2TEX_TEMPLATES=" .. quote(templates) .. " "
+local function templated(arguments)
+	return sh(with_templates .. quote(cli) .. " " .. arguments)
+end
+
+test("builds with a standard template named in the front matter", function()
+	write(work .. "/housed.md", "---\ntemplate: house\nauthor: Front Author\n---\n\nHoused text.\n")
+	local code, out = templated("housed.md")
+	assert(code == 0, out)
+	local text = pdf_text(work .. "/housed.pdf")
+	-- The template's title fills in, the front matter's author wins over it.
+	assert(text:find("House layout: House Title by Front Author.", 1, true), text)
+	assert(text:find("Housed text", 1, true), text)
+	-- The command line wins over both, and stix gives the built-in handout.
+	code, out = templated("housed.md --title 'Line Title' --format handout")
+	assert(code == 0, out)
+	text = pdf_text(work .. "/housed-handout.pdf")
+	assert(text:find("Line Title", 1, true) and not text:find("House layout", 1, true), text)
+end)
+
+test("takes a standard template by name or folder on the command line", function()
+	write(work .. "/plain-housed.md", "Plain text.\n")
+	local code, out = templated("plain-housed.md --template house")
+	assert(code == 0 and pdf_text(work .. "/plain-housed.pdf"):find("House layout", 1, true), out)
+	code, out = mark2tex("plain-housed.md --template " .. quote(house) .. " -o folder.pdf")
+	assert(code == 0 and pdf_text(work .. "/folder.pdf"):find("House layout", 1, true), out)
+end)
+
+test("reports missing and incomplete standard templates", function()
+	write(work .. "/plain-housed.md", "Plain text.\n")
+	local code, out = templated("plain-housed.md --template nowhere")
+	assert(code == 2 and out:find("template nowhere not found", 1, true) and out:find(templates, 1, true), out)
+	code, out = templated("plain-housed.md --template house --format slides")
+	assert(code == 2 and out:find("template house has no slides layout", 1, true), out)
+	code, out = mark2tex("plain-housed.md --template " .. quote(style_dir))
+	assert(code == 2 and out:find("template folder with a template.yaml", 1, true), out)
+	local broken = templates .. "/broken"
+	assert(lfs.mkdir(broken))
+	write(broken .. "/template.yaml", "text: a.tex\noops\n")
+	code, out = templated("plain-housed.md --template broken")
+	assert(code == 2 and out:find("template.yaml:2: expected key: value, got oops", 1, true), out)
+	write(broken .. "/template.yaml", "template: house\n")
+	code, out = templated("plain-housed.md --template broken")
+	assert(code == 2 and out:find("a template cannot name another template", 1, true), out)
+end)
+
+test("lists the standard templates", function()
+	local code, out = templated("--templates")
+	assert(code == 0 and out:find("house%s+House style for tests"), out)
+	code, out = sh(env .. "MARK2TEX_TEMPLATES=" .. quote(work .. "/none") .. " XDG_CONFIG_HOME=" .. quote(work .. "/none")
+		.. " " .. quote(cli) .. " --templates")
+	assert(code == 0 and out:find("No standard templates", 1, true), out)
 end)
 
 

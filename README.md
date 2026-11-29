@@ -300,6 +300,37 @@ that renames the PDF or switches the template needs a new `--watch`.
 `\mdinput` skips the block, so the same file also works as a chapter of a
 LaTeX project.
 
+### Standard templates
+
+A template you use for many documents, with its own search paths, can be
+given a name. A standard template is a folder with a `template.yaml` in
+`~/.config/mark2tex/templates` (or a folder listed in
+`$MARK2TEX_TEMPLATES`, separated by `:`):
+
+```yaml
+# ~/.config/mark2tex/templates/lecture/template.yaml
+description: Lectures in the house style
+slides: ~/latex/house/slides.tex
+handout: ~/latex/house/handout.tex
+text: stix
+texinputs:
+  - ~/latex/house
+  - ~/latex/shared//
+fonts: [~/latex/house/fonts]
+author: Jane Doe
+title-image: ~/latex/house/cover.png
+```
+
+`template: lecture` in the front matter, or `--template lecture`, then
+builds each format with its file (`stix` is the built-in layout), adds
+`texinputs` to the TeX search path (a trailing `//` searches subfolders) and
+`fonts` to the font search path, and fills in any other key the document
+leaves open, with the same keys and values as the front matter. The command
+line comes first, then the document's front matter, then the template.
+Relative paths in `template.yaml` are relative to its folder.
+`--template` also accepts the folder itself, and `mark2tex --templates` lists
+the standard templates with their descriptions.
+
 ### Several variants at once
 
 `--format` and `--audience` (`student` or `instructor`) take several values,

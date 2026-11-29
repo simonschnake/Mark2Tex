@@ -118,6 +118,13 @@ local PRINT_SLIDE_BIBLIOGRAPHY = "\\ifdefined\\MarkTwoTeXHasCitations{\\setbeame
 
 
 
+
+
+
+
+
+
+
 local BIBLIOGRAPHY_VARIABLE = "MARK2TEX_BIBLIOGRAPHY"
 
 local USAGE = [[
@@ -150,6 +157,17 @@ Keys: title, author, date, format, audience, paper, language, font-size, templat
 title-image, toc, numbered, writing-margin, no-footer, slide-level, h1,
 bibliography, no-bibliography, citation-style.
 
+A standard template is a folder with a template.yaml in
+$MARK2TEX_TEMPLATES or ~/.config/mark2tex/templates. It names a LaTeX file
+per format (text, handout, slides), TeX and font search folders (texinputs,
+fonts) and defaults for the keys above:
+
+  description: Lectures in the house style
+  slides: slides.tex
+  handout: handout.tex
+  texinputs: [~/latex/house-style]
+  author: Jane Doe
+
 options:
   -o, --output FILE        output PDF (default: beside the input)
   --format FORMAT[,...]    text, handout or slides (default: text)
@@ -160,7 +178,7 @@ options:
   --paper a4|letter        paper size (default: a4)
   --language NAME          Babel language (default: ngerman)
   --font-size 10|11|12     body size in points
-  --template stix|FILE     built-in STIX layout or a complete LaTeX template
+  --template NAME|FILE     stix (built-in), a standard template or a LaTeX file
   --title-image FILE       title image for a custom template (PNG, JPEG, PDF)
   --toc                    insert a table of contents
   --numbered               number section headings
@@ -179,6 +197,7 @@ options:
   -v, --verbose            stream the LaTeX output
   --clean                  remove the build directory for this output
   --clean-all              remove every build directory not in use
+  --templates              list the standard templates
   --version                print the version
   -h, --help               print this help
 ]]
@@ -484,9 +503,17 @@ local function validate(options)
    end
    if options.clean then return end
 
-   if options.template ~= "stix" then
-      options.custom_template = absolute(options.template)
-      if extension_of(options.custom_template) ~= "tex" then fail("--template expects stix or a .tex file") end
+   local template = options.template
+   if options.template_files then
+      template = options.template_files[options.format]
+      if not template then
+         fail(("template %s has no %s layout; add %s: FILE.tex to %s/template.yaml"):format(
+         options.template_name, options.format, options.format, options.template_dir))
+      end
+   end
+   if template ~= "stix" then
+      options.custom_template = absolute(template)
+      if extension_of(options.custom_template) ~= "tex" then fail("--template expects stix, a .tex file or a standard template") end
       if not is_file(options.custom_template) then fail("template not found: " .. options.custom_template) end
    end
    if options.title_image then
@@ -595,15 +622,14 @@ local function front_matter_module(root)
 end
 
 
-local function apply_front_matter(options, root)
-   local source = absolute(options.source)
-   if not is_file(source) then return end
-   local text = read_file(source)
-   if not text:match("^%-%-%-") then return end
-   local metadata, _, err, line = front_matter_module(root).split((text:gsub("\r\n", "\n")))
-   if err then fail(("%s:%d: front matter: %s"):format(source, line, err)) end
-   if not metadata then return end
-   local base = directory_of(source)
+local function is_template_name(value)
+   return value ~= "stix" and not value:find("/", 1, true) and not value:match("%.tex$") and
+   value:sub(1, 1) ~= "~" and value:sub(1, 1) ~= "."
+end
+
+
+
+local function apply_settings(options, metadata, base, where)
    local function path_of(value)
       if value:sub(1, 1) == "/" or value:sub(1, 1) == "~" then return absolute(value) end
       return absolute(base .. "/" .. value)
@@ -616,12 +642,12 @@ local function apply_front_matter(options, root)
       local value = metadata[key]
       local entry = FRONT_MATTER[(key:gsub("_", "-"))]
       local function wrong(expected)
-         fail(("%s: front matter key %s expects %s"):format(source, key, expected))
+         fail(("%s: key %s expects %s"):format(where, key, expected))
       end
       if not entry then
 
          if not os.getenv(QUIET_VARIABLE) then
-            io.stderr:write(("mark2tex: %s: front matter key %s is not used\n"):format(source, key))
+            io.stderr:write(("mark2tex: %s: key %s is not used\n"):format(where, key))
          end
       elseif entry[2] == "flag" then
          if not (type(value) == "boolean") then wrong("true or false") end
@@ -645,12 +671,131 @@ local function apply_front_matter(options, root)
          local setting = tostring(value)
          local expected = choice_error(entry[1], setting)
          if expected then wrong(expected) end
-         if entry[2] == "path" and not (entry[1] == "template" and setting == "stix") then
+         if entry[2] == "path" and not (entry[1] == "template" and (setting == "stix" or is_template_name(setting))) then
             setting = path_of(setting)
          end
          if fields[entry[1]] == nil then fields[entry[1]] = setting end
       end
    end
+end
+
+
+local function apply_front_matter(options, root)
+   local source = absolute(options.source)
+   if not is_file(source) then return end
+   local text = read_file(source)
+   if not text:match("^%-%-%-") then return end
+   local metadata, _, err, line = front_matter_module(root).split((text:gsub("\r\n", "\n")))
+   if err then fail(("%s:%d: front matter: %s"):format(source, line, err)) end
+   if not metadata then return end
+   apply_settings(options, metadata, directory_of(source), source .. ": front matter")
+end
+
+local TEMPLATES_VARIABLE = "MARK2TEX_TEMPLATES"
+
+
+
+
+local function template_directories()
+   local directories = {}
+   for entry in (os.getenv(TEMPLATES_VARIABLE) or ""):gmatch("[^:]+") do directories[#directories + 1] = absolute(entry) end
+   local config = os.getenv("XDG_CONFIG_HOME") or ((os.getenv("HOME") or "") .. "/.config")
+   directories[#directories + 1] = absolute(config) .. "/mark2tex/templates"
+   return directories
+end
+
+
+local function search_directory(path, base)
+   local recursive = path:match("//$") ~= nil
+   path = path:gsub("/+$", "")
+   if path:sub(1, 1) ~= "/" and path:sub(1, 1) ~= "~" then path = base .. "/" .. path end
+   return absolute(path) .. (recursive and "//" or "")
+end
+
+
+
+
+local TEMPLATE_KEYS = {
+   text = "file", handout = "file", slides = "file",
+   texinputs = "directories", fonts = "directories", description = "text",
+}
+
+
+
+
+local function apply_template(options, root)
+   local value = options.template
+   if not value or value == "stix" or value:match("%.tex$") then return end
+   local directory
+   if is_template_name(value) then
+      for _, candidate in ipairs(template_directories()) do
+         if is_file(candidate .. "/" .. value .. "/template.yaml") then
+            directory = candidate .. "/" .. value
+            break
+         end
+      end
+      if not directory then
+         fail(("template %s not found; looked for %s/template.yaml in %s"):format(value, value,
+         table.concat(template_directories(), ", ")))
+      end
+   else
+      directory = absolute(value)
+      if not is_file(directory .. "/template.yaml") then
+         fail("expected stix, a .tex file or a template folder with a template.yaml: " .. directory)
+      end
+   end
+   local file = directory .. "/template.yaml"
+   local metadata, err, line = front_matter_module(root).read(read_file(file))
+   if not metadata then fail(("%s:%d: %s"):format(file, line, err)) end
+   options.template_name, options.template_dir = value, directory
+   options.template_files, options.template_paths, options.template_fonts = {}, {}, {}
+   local settings = {}
+   local keys = {}
+   for key in pairs(metadata) do keys[#keys + 1] = key end
+   table.sort(keys)
+   for _, key in ipairs(keys) do
+      local setting = metadata[key]
+      local kind = TEMPLATE_KEYS[key]
+      if kind == "file" then
+         if not (type(setting) == "string") then fail(("%s: key %s expects a .tex file or stix"):format(file, key)) end
+         options.template_files[key] = setting == "stix" and "stix" or search_directory(setting, directory)
+      elseif kind == "directories" then
+         if type(setting) == "boolean" then fail(("%s: key %s expects a folder or a list of folders"):format(file, key)) end
+         local list = type(setting) == "string" and { setting } or setting
+         local target = key == "fonts" and options.template_fonts or options.template_paths
+         for _, entry in ipairs(list) do target[#target + 1] = search_directory(entry, directory) end
+      elseif key == "template" then
+         fail(file .. ": a template cannot name another template")
+      elseif kind ~= "text" then
+         settings[key] = setting
+      end
+   end
+   apply_settings(options, settings, directory, file)
+end
+
+
+local function list_templates(root)
+   local found = 0
+   for _, directory in ipairs(template_directories()) do
+      if is_directory(directory) then
+         local names = {}
+         for name in lfs.dir(directory) do
+            if is_file(directory .. "/" .. name .. "/template.yaml") then names[#names + 1] = name end
+         end
+         table.sort(names)
+         for _, name in ipairs(names) do
+            local metadata = front_matter_module(root).read(read_file(directory .. "/" .. name .. "/template.yaml"))
+            local description = metadata and metadata.description
+            print(("%-20s %s"):format(name, type(description) == "string" and description or ""))
+            found = found + 1
+         end
+      end
+   end
+   if found == 0 then
+      io.stderr:write("No standard templates; add a folder with a template.yaml to " ..
+      table.concat(template_directories(), " or ") .. "\n")
+   end
+   return 0
 end
 
 local function unique(list)
@@ -682,6 +827,7 @@ local function prepare(arguments, root)
    local options = parse_arguments(arguments)
    if options.clean_all then return options end
    apply_front_matter(options, root)
+   apply_template(options, root)
    local fields = options
    for field, value in pairs(DEFAULTS) do
       if fields[field] == nil then fields[field] = value end
@@ -1001,12 +1147,18 @@ local function set_search_paths(root, options)
    if options.custom_template and directory_of(options.custom_template) ~= local_directories[1] then
       local_directories[2] = directory_of(options.custom_template)
    end
+
+   for _, directory in ipairs(options.template_paths or {}) do local_directories[#local_directories + 1] = directory end
    local locals = table.concat(local_directories, ":")
+   local fonts = table.concat(options.template_fonts or {}, ":")
    for _, entry in ipairs({
          { "TEXINPUTS", ".:" .. root .. ":" .. locals },
          { "LUAINPUTS", root .. ":" .. locals },
+         { "OPENTYPEFONTS", fonts },
+         { "TTFONTS", fonts },
       }) do
-      local parts = { entry[2] }
+      local parts = {}
+      if entry[2] ~= "" then parts[1] = entry[2] end
       for part in ((os.getenv(entry[1]) or "") .. ":"):gmatch("([^:]*):") do
          if part ~= "" then parts[#parts + 1] = part:sub(1, 1) == "/" and part or absolute(part) end
       end
@@ -1231,6 +1383,7 @@ local function main(arguments)
    end
    math.randomseed(os.time())
    local root = script_directory()
+   if arguments[1] == "--templates" and #arguments == 1 then return list_templates(root) end
    local options = prepare(arguments, root)
    if options.clean_all then return clean_all() end
    if options.variants then return run_variants(arguments, options, root) end
