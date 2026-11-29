@@ -4,8 +4,17 @@
 --   lua tests/fuzz.lua [SAMPLES] [SEED]
 --
 -- Failing inputs are shrunk to a minimal example and written to tests/tmp/.
+--
+--   lua tests/fuzz.lua --corpus DIR [SAMPLES] [SEED]
+--
+-- writes the generated documents to DIR instead (for tests/parser_diff.lua).
 
 package.path = "./?.lua;" .. package.path
+local CORPUS
+if arg and arg[1] == "--corpus" then
+	CORPUS = arg[2]
+	arg = { table.unpack(arg, 3) }
+end
 -- Test the shipped bundle: loading it registers every mark2tex.* module.
 dofile("mark2tex.lua")
 
@@ -437,6 +446,17 @@ end
 --------------------
 -- Run
 --------------------
+
+if CORPUS then
+	lfs.mkdir(CORPUS)
+	for sample = 1, SAMPLES do
+		local file = assert(io.open(("%s/%05d.md"):format(CORPUS, sample), "wb"))
+		file:write((document()))
+		file:close()
+	end
+	print(("Fuzz corpus: %d documents in %s (seed %d)"):format(SAMPLES, CORPUS, SEED))
+	os.exit(0)
+end
 
 lfs.mkdir(TMP_DIR)
 local failures, seen = 0, {}

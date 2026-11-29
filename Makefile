@@ -11,7 +11,7 @@ OVERLEAF_BUILD_DIR := $(DIST_DIR)/build/$(PACKAGE)-overleaf
 OVERLEAF_ARCHIVE := $(DIST_DIR)/$(PACKAGE)-overleaf.zip
 TLMGR_USER_TREE ?= $(abspath $(DIST_DIR)/tlmgr-usertree)
 
-.PHONY: test coverage coverage-cli golden-update fuzz latex-smoke latex-lecture lecture-handout lecture-slides lecture-blocks cli-texlua install-cli uninstall-cli cli-dist-check dist overleaf-zip clean-dist tlmgr-install-dry-run
+.PHONY: test coverage coverage-cli parser-diff golden-update fuzz latex-smoke latex-lecture lecture-handout lecture-slides lecture-blocks cli-texlua install-cli uninstall-cli cli-dist-check dist overleaf-zip clean-dist tlmgr-install-dry-run
 
 test:
 	$(LUA) tests/run.lua
@@ -47,6 +47,19 @@ coverage-cli: teal-check
 	PATH="$(COVERAGE_BIN):$$PATH" MARK2TEX_COVERAGE_DIR="$(CURDIR)/tests/tmp/coverage-cli" \
 		"$$real" tests/cli_texlua.lua; \
 	"$$real" tests/coverage.lua report-cli $(COVERAGE_CLI_MIN)
+
+# Compare what the parser at PARSER_BASE (a git revision) and the current
+# bundle make of every golden input, the CommonMark examples, a fuzz corpus
+# and the Markdown files in PARSER_DIFF_EXTRA (a directory, e.g. a thesis).
+PARSER_BASE ?= main
+PARSER_DIFF_EXTRA ?=
+parser-diff: teal-check
+	@mkdir -p tests/tmp
+	@git show $(PARSER_BASE):mark2tex.lua > tests/tmp/parser-base.lua
+	@$(TEXLUA) tests/fuzz.lua --corpus tests/tmp/parser-diff-corpus 3000
+	@$(TEXLUA) tests/parser_diff.lua record tests/tmp/parser-base.lua tests/tmp/parser-base.record $(PARSER_DIFF_EXTRA)
+	@$(TEXLUA) tests/parser_diff.lua record mark2tex.lua tests/tmp/parser-new.record $(PARSER_DIFF_EXTRA)
+	@$(TEXLUA) tests/parser_diff.lua compare tests/tmp/parser-base.record tests/tmp/parser-new.record
 
 # Accept intended output changes into tests/golden/ (review the diff first).
 golden-update:

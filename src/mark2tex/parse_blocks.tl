@@ -566,22 +566,6 @@ grammar.image = newline * horizontal_space * P("![") * (P(1) - S("]\n")) ^ 0
 		return { type = "image", path = path, width = width }
 	end
 
--- Display math must be considered before a generic raw LaTeX environment.
--- Otherwise an environment such as `aligned` consumes its surrounding
--- delimiters and is emitted outside math mode.
-grammar.outer_elements = V("image") + V("footnote_definition") + V("link_definition") + V("table") + V("horizontal_rule") + V("header") + V("code") + V("display_math") + V("latex_env") + V("blockquote") + V("list")
-
-grammar.other = C((P(1) - V("outer_elements")) ^ 1) / function(t: string): RawBlock
-	return nodes.raw_other(t)
-end
-
---------------------
--- Outer
---------------------
-
-grammar.outer = Ct((V("outer_elements") + V("other")) ^ 0)
-grammar[1] = V("outer")
-
 local lecture: Grammar = {}
 for key, pattern in pairs(grammar) do
 	lecture[key] = pattern
@@ -611,12 +595,75 @@ lecture.header = newline * C(P(" ") ^ 0) * C(hash ^ 1) * space * C(rest_of_line)
 	end
 lecture.slide_break = standalone(thematic_break / function(): RawBlock return { type = "slide_break" } end)
 lecture.slide_pause = standalone(P(". . .") / function(): RawBlock return { type = "slide_pause" } end)
-local nested_grammar = P(grammar) * -1
-grammar.outer_elements = V("div_fence") + grammar.outer_elements
-lecture.outer_elements = V("slide_break") + V("slide_pause") + grammar.outer_elements
+--------------------
+-- Reading lines
+--------------------
 
-local classic_grammar = P(grammar) * -1
-local lecture_grammar = P(lecture) * -1
+-- Every block starts at the beginning of a line (after the newline that
+-- ends the previous one). At each line start, the block rules are tried in
+-- order and the first that matches makes the block. Lines where none does
+-- are paragraph text, gathered into one RawOther up to the next block.
+--
+-- Display math must be tried before a generic raw LaTeX environment.
+-- Otherwise an environment such as `aligned` consumes its surrounding
+-- delimiters and is emitted outside math mode. Div fences are only read at
+-- the top of a document, and slide breaks and pauses only in lectures.
+local ORDER = { "image", "footnote_definition", "link_definition", "table", "horizontal_rule",
+	"header", "code", "display_math", "latex_env", "blockquote", "list" }
+
+-- One rule of rules, returning its block and the position after it.
+local function rule(rules: Grammar, name: string): Pattern
+	local single: Grammar = {}
+	for key, pattern in pairs(rules) do single[key] = pattern end
+	single[1] = V(name) * Cp()
+	return P(single)
+end
+
+local function rule_list(rules: Grammar, first: {string}): {Pattern}
+	local list: {Pattern} = {}
+	for _, name in ipairs(first) do list[#list + 1] = rule(rules, name) end
+	for _, name in ipairs(ORDER) do list[#list + 1] = rule(rules, name) end
+	return list
+end
+
+local NESTED_RULES = rule_list(grammar, {})
+local CLASSIC_RULES = rule_list(grammar, { "div_fence" })
+local LECTURE_RULES = rule_list(lecture, { "slide_break", "slide_pause", "div_fence" })
+
+-- The block starting at the newline at position, and the position after it.
+local function block_at(rules: {Pattern}, subject: string, position: integer): RawBlock, integer
+	for _, block_rule in ipairs(rules) do
+		local node, finish = block_rule:match(subject, position) as (RawBlock, integer)
+		if node and finish > position then return node, finish end
+	end
+	return nil
+end
+
+-- subject starts with a newline, so that its first line is a line start. A
+-- block can also end inside a line (display math, an environment); the rest
+-- of that line is paragraph text.
+local function read_blocks(rules: {Pattern}, subject: string): {RawBlock}
+	local blocks: {RawBlock} = {}
+	local paragraph_start: integer
+	local position = 1
+	while position <= #subject do
+		local node, finish: RawBlock, integer
+		if subject:byte(position) == 10 then node, finish = block_at(rules, subject, position) end
+		if node then
+			if paragraph_start then
+				blocks[#blocks + 1] = nodes.raw_other(subject:sub(paragraph_start, position - 1))
+				paragraph_start = nil
+			end
+			blocks[#blocks + 1] = node
+			position = finish
+		else
+			paragraph_start = paragraph_start or position
+			position = subject:find("\n", position + 1, true) or #subject + 1
+		end
+	end
+	if paragraph_start then blocks[#blocks + 1] = nodes.raw_other(subject:sub(paragraph_start)) end
+	return blocks
+end
 
 -- A setext heading: paragraph lines underlined by a line of = signs (up to
 -- three spaces indented). The --- underline stays a horizontal rule, and a
@@ -669,24 +716,15 @@ local function postprocess(blocks: {RawBlock}): {RawBlock}
 end
 
 parse_content = function(text: string): {RawBlock}
-	return postprocess(nested_grammar:match(text) as {RawBlock})
+	return postprocess(read_blocks(NESTED_RULES, text))
 end
-local block_grammar: Grammar = {}
-for key, pattern in pairs(grammar) do
-	block_grammar[key] = pattern
-end
-block_grammar[1] = V("outer_elements")
-local block_start = P(block_grammar)
 starts_block = function(subject: string, newline_position: integer): boolean
-	return lpeg.match(block_start, subject, newline_position) ~= nil
+	return block_at(CLASSIC_RULES, subject, newline_position) ~= nil
 end
 
 local function parse_blocks(str: string, lecture_profile?: boolean, nested?: boolean): {RawBlock}
-	if nested then return postprocess(nested_grammar:match(str) as {RawBlock}) end
-	if lecture_profile then
-		return postprocess(lecture_grammar:match(str) as {RawBlock})
-	end
-	return postprocess(classic_grammar:match(str) as {RawBlock})
+	if nested then return parse_content(str) end
+	return postprocess(read_blocks(lecture_profile and LECTURE_RULES or CLASSIC_RULES, str))
 end
 
 return parse_blocks
