@@ -79,15 +79,32 @@ local function classes(attributes: string): {string}
 	return result
 end
 
+local function has_fence(blocks: {RawBlock}): boolean
+	for _, block in ipairs(blocks) do
+		if block is nodes.DivFence then return true end
+	end
+	return false
+end
+
+local function is_empty(blocks: {RawBlock}): boolean
+	for _, block in ipairs(blocks) do
+		if not (block is nodes.RawOther) or block.content:find("%S") then return false end
+	end
+	return true
+end
+
 -- protected is the subject ast was read from: notes and footers take their
 -- text from it, between the fences' positions. Fences carry their source
--- line and column (parse_blocks).
+-- line and column (parse_blocks). Blockquotes and list items have their own
+-- blocks, selected the same way (nested); a list item of nothing but hidden
+-- divs goes, so an instructor-only item leaves no empty bullet behind.
 function divs.select(
 	ast: {RawBlock},
 	protected: string,
 	config: Config,
 	source_id: string,
-	warnings: {Issue}
+	warnings: {Issue},
+	nested?: boolean
 ): {RawBlock}
 	local slides = config and config.profile == "slides"
 	local lecture = slides or (config and config.profile == "handout")
@@ -113,10 +130,31 @@ function divs.select(
 		error((source_id or "Markdown") .. ":" .. at_line .. ": " .. message, 0)
 	end
 
+	-- Select the blocks of a container; false when nothing of it is left.
+	local function select_children(block: RawBlock): boolean
+		if block is nodes.RawBlockquote and block.blocks then
+			block.blocks = divs.select(block.blocks, "\n" .. block.content, config, source_id, warnings, true)
+		elseif block is nodes.RawList then
+			local items: {nodes.RawListItem} = {}
+			for _, item in ipairs(block.content) do
+				local keep = true
+				if item.blocks then
+					local fenced = has_fence(item.blocks)
+					item.blocks = divs.select(item.blocks, "\n" .. item.content, config, source_id, warnings, true)
+					keep = not (fenced and is_empty(item.blocks))
+				end
+				if keep then items[#items + 1] = item end
+			end
+			block.content = items
+			return #items > 0
+		end
+		return true
+	end
+
 	for _, block in ipairs(ast) do
 		local parent = stack[#stack]
 		if block.type ~= "div_fence" then
-			if not parent or (parent.visible and not parent.annotation) then
+			if (not parent or (parent.visible and not parent.annotation)) and select_children(block) then
 				append_block(output, block)
 			end
 		else
@@ -167,6 +205,10 @@ function divs.select(
 				node.visible = not parent or parent.visible
 				for _, class in ipairs(classes(node.attributes)) do
 					if enabled[class] == false then node.visible = false end
+					-- Notes and footers belong to a slide, which lists and quotes are inside.
+					if nested and lecture and annotations[class] then
+						fail(class .. " divs belong at the top level, not in a list or quote", node.line)
+					end
 					if annotations[class] and not node.annotation then
 						node.annotation = { kind = annotations[class], chunks = {}, owner = node }
 					end

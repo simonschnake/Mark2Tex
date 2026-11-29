@@ -203,5 +203,6 @@ require("tests.unit_edge_cases")(luaunit)
 require("tests.unit_front_matter")(luaunit)
 require("tests.unit_lazy")(luaunit)
 require("tests.unit_paragraphs")(luaunit)
+require("tests.unit_divs_nested")(luaunit)
 
 os.exit(luaunit.LuaUnit.run())

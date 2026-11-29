@@ -190,7 +190,7 @@ local core = {}
 
 
 
-local CACHE_VERSION = "v26"
+local CACHE_VERSION = "v27"
 
 local function copy_table(value)
    if type(value) ~= "table" then
@@ -722,6 +722,22 @@ local function classes(attributes)
    return result
 end
 
+local function has_fence(blocks)
+   for _, block in ipairs(blocks) do
+      if block.type == "div_fence" then return true end
+   end
+   return false
+end
+
+local function is_empty(blocks)
+   for _, block in ipairs(blocks) do
+      if not (block.type == "other") or block.content:find("%S") then return false end
+   end
+   return true
+end
+
+
+
 
 
 
@@ -730,7 +746,8 @@ function divs.select(
    protected,
    config,
    source_id,
-   warnings)
+   warnings,
+   nested)
 
    local slides = config and config.profile == "slides"
    local lecture = slides or (config and config.profile == "handout")
@@ -756,10 +773,31 @@ line = at_line, column = at_column, }
       error((source_id or "Markdown") .. ":" .. at_line .. ": " .. message, 0)
    end
 
+
+   local function select_children(block)
+      if block.type == "blockquote" and block.blocks then
+         block.blocks = divs.select(block.blocks, "\n" .. block.content, config, source_id, warnings, true)
+      elseif block.type == "list" then
+         local items = {}
+         for _, item in ipairs(block.content) do
+            local keep = true
+            if item.blocks then
+               local fenced = has_fence(item.blocks)
+               item.blocks = divs.select(item.blocks, "\n" .. item.content, config, source_id, warnings, true)
+               keep = not (fenced and is_empty(item.blocks))
+            end
+            if keep then items[#items + 1] = item end
+         end
+         block.content = items
+         return #items > 0
+      end
+      return true
+   end
+
    for _, block in ipairs(ast) do
       local parent = stack[#stack]
       if block.type ~= "div_fence" then
-         if not parent or (parent.visible and not parent.annotation) then
+         if (not parent or (parent.visible and not parent.annotation)) and select_children(block) then
             append_block(output, block)
          end
       else
@@ -810,6 +848,10 @@ line = at_line, column = at_column, }
             node.visible = not parent or parent.visible
             for _, class in ipairs(classes(node.attributes)) do
                if enabled[class] == false then node.visible = false end
+
+               if nested and lecture and annotations[class] then
+                  fail(class .. " divs belong at the top level, not in a list or quote", node.line)
+               end
                if annotations[class] and not node.annotation then
                   node.annotation = { kind = annotations[class], chunks = {}, owner = node }
                end
@@ -3307,7 +3349,7 @@ local function rule_list(rules, first)
    return list
 end
 
-local NESTED_RULES = rule_list(grammar, {})
+local NESTED_RULES = rule_list(grammar, { "div_fence" })
 local CLASSIC_RULES = rule_list(grammar, { "div_fence" })
 local LECTURE_RULES = rule_list(lecture, { "slide_break", "slide_pause", "div_fence" })
 

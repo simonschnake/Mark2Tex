@@ -480,6 +480,27 @@ produces a warning. Missing and extra closing fences stop conversion with
 a line number. Mark2TeX filters these blocks before laying out slides or
 resolving footnotes. Excluded content takes up no space.
 
+The blocks also work inside list items and blockquotes, indented like the
+rest of the item or behind the `>` marker. A list item that holds nothing
+but an excluded block disappears, bullet and all, so single points can
+appear in one edition only:
+
+```markdown
+- For everyone
+- ::: instructor
+  Only in the instructor edition
+  :::
+- An exercise
+
+  ::: instructor
+  The solution, below the exercise.
+  :::
+```
+
+Footers and speaker notes belong to a slide and stay at the top level; in a
+lecture profile, a `footer` or `notes` block inside a list or quote stops
+conversion.
+
 Use `--instructor` or `--dozent` in the CLI. Direct Lua calls and package
 options use `audience=instructor`. The default is `audience=student`.
 

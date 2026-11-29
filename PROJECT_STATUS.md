@@ -82,6 +82,10 @@ erhalten.
   `notes`). Falsche Verschachtelung erzeugt Warnungen, fehlende oder
   überzählige Schlusszäune einen Abbruch mit Zeilennummer. Die früheren
   HTML-Kommentar-Direktiven sind ersetzt.
+- Divs auch in Listenpunkten und Zitaten (eigene Zeilenzuordnung der
+  Container); ein Listenpunkt, der nur aus einem ausgeblendeten Div besteht,
+  entfällt samt Aufzählungszeichen. `notes`/`footer` bleiben auf oberster
+  Ebene (in Vorlesungen sonst ein Fehler).
 - `columns`/`column`-, `figure`- und `caption`-Divs für Spaltenlayout und
   Abbildungen (TikZ, `\input`, Bilder). Eigenständige Markdown-Bilder mit
   `{width=…em}` werden unterstützt; das Paket lädt dafür TikZ und adjustbox.
@@ -107,7 +111,7 @@ erhalten.
 - Ein `#` in Prosa und Überschriften wird als `\#` ausgegeben. Ein
   einzelner Backslash am Ende einer Überschrift bleibt sichtbar. Interne
   Fußnoten-Platzhalter werden auch neben unvollständigen optionalen
-  TeX-Argumenten aufgelöst. Die Cache-Versionskennung steht bei v26.
+  TeX-Argumenten aufgelöst. Die Cache-Versionskennung steht bei v27.
 - Lazy Continuation in Zitaten und Listenpunkten wie in CommonMark: Eine
   Zeile ohne `>` bzw. Einrückung setzt den Absatz fort, in dem der Container
   endet (auch verschachtelt), außer sie beginnt selbst einen Block (Marker,

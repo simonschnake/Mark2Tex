@@ -649,8 +649,8 @@ lecture.slide_pause = standalone(P(". . .") / function(): RawBlock return { type
 --
 -- Display math must be tried before a generic raw LaTeX environment.
 -- Otherwise an environment such as `aligned` consumes its surrounding
--- delimiters and is emitted outside math mode. Div fences are only read at
--- the top of a document, and slide breaks and pauses only in lectures.
+-- delimiters and is emitted outside math mode. Slide breaks and pauses are
+-- only read at the top of a lecture.
 local ORDER = { "image", "footnote_definition", "link_definition", "table", "horizontal_rule",
 	"header", "code", "display_math", "latex_env", "blockquote", "list" }
 
@@ -669,7 +669,7 @@ local function rule_list(rules: Grammar, first: {string}): {Pattern}
 	return list
 end
 
-local NESTED_RULES = rule_list(grammar, {})
+local NESTED_RULES = rule_list(grammar, { "div_fence" })
 local CLASSIC_RULES = rule_list(grammar, { "div_fence" })
 local LECTURE_RULES = rule_list(lecture, { "slide_break", "slide_pause", "div_fence" })
 

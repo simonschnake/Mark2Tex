@@ -87,7 +87,7 @@ Rohblöcke und TeX-Ausgabe mit dem Parser von `main`.
    Folien, Setext-Fälle und ein Backslash am Absatzende (in der Thesis) wie
    zuvor. Gegenüber `main` weichen 3 von 3759 Eingaben ab: ein `~~` über eine
    Leerzeile (beabsichtigt) und zweimal nur die Reihenfolge von Warnungen.
-4. **Divs als Container, Positionen.** Div-Zäune öffnen und schließen
+4. **Erledigt:** **Divs in Containern.** Div-Zäune öffnen und schließen
    Container im Stapel. `divs.select` wird ein Baumdurchlauf. Jeder Block
    kennt seine Startzeile, das `locate`-Rückrechnen entfällt.
 5. **Strenge Typen.** Getrennte Records je Stufe (`block`, `ast`), keine
@@ -102,6 +102,9 @@ Jede Phase ist für sich mergebar.
 
 - Inline-Konstrukte enden am Absatz (Phase 3): Ein unpaariges `*`, `**`, `$`
   usw. vor einer Leerzeile bleibt wörtlich, wie in CommonMark.
+- Eingerückte `:::`-Zeilen in Listenpunkten und hinter `>` sind Div-Zäune
+  (Phase 4), bisher waren sie Text. Fehlerhafte Zäune dort stoppen die
+  Umwandlung wie auf oberster Ebene (im Fuzz-Korpus 21 kaputte Eingaben).
 
 ## Entscheidungen
 
