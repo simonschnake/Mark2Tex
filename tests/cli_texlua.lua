@@ -1242,6 +1242,35 @@ test("reports missing and incomplete standard templates", function()
 	assert(code == 2 and out:find("key text uses an unset environment variable", 1, true), out)
 end)
 
+test("extends another standard template", function()
+	-- A wider variant replaces the text layout and keeps the rest of house.
+	local wide = templates .. "/wide"
+	assert(lfs.mkdir(wide))
+	write(wide .. "/article.tex", "\\documentclass{article}\n\\input{mark2tex-template.tex}\n\\input{house-header.tex}\n"
+		.. "\\usepackage{mark2tex}\n\\begin{document}\nWide layout with \\HouseMark: \\MarkTwoTeXTitle\\ by \\MarkTwoTeXAuthor.\n"
+		.. "\\MarkTwoTeXContent\n\\end{document}\n")
+	write(wide .. "/template.yaml", "extends: house\ntext: article.tex\n")
+	write(work .. "/wide.md", "Wide text.\n")
+	local code, out = templated("wide.md --template wide")
+	assert(code == 0, out)
+	-- The include file comes from house's texinputs, title and author too.
+	local text = pdf_text(work .. "/wide.pdf")
+	assert(text:find("Wide layout with House layout: House Title by House Author.", 1, true), text)
+	-- A folder relative to the extending template works as well.
+	local local_variant = work .. "/local variant"
+	assert(lfs.mkdir(local_variant))
+	write(local_variant .. "/template.yaml", "extends: ../my templates/house\nauthor: Local Author\n")
+	code, out = templated("wide.md --template " .. quote(local_variant) .. " -o local.pdf")
+	assert(code == 0 and pdf_text(work .. "/local.pdf"):find("House layout: House Title by Local Author.", 1, true), out)
+	-- Templates must not extend each other in a circle.
+	local first, second = templates .. "/first", templates .. "/second"
+	assert(lfs.mkdir(first) and lfs.mkdir(second))
+	write(first .. "/template.yaml", "extends: second\n")
+	write(second .. "/template.yaml", "extends: first\n")
+	code, out = templated("wide.md --template first")
+	assert(code == 2 and out:find("templates extend each other in a circle", 1, true), out)
+end)
+
 test("lists the standard templates", function()
 	local code, out = templated("--templates")
 	assert(code == 0 and out:find("house%s+House style for tests"), out)

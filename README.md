@@ -335,6 +335,16 @@ where one exists and rely on an installed TeX tree elsewhere:
 `--template` also accepts the folder itself, and `mark2tex --templates` lists
 the standard templates with their descriptions.
 
+A template can build on another with `extends: NAME` (or a folder, relative
+to its own): its own entries come first, and the other template fills in the
+rest, its search folders included. A variant for one lecture then needs only
+what differs:
+
+```yaml
+extends: lecture
+slides: wide-slides.tex
+```
+
 ### Several variants at once
 
 `--format` and `--audience` (`student` or `instructor`) take several values,

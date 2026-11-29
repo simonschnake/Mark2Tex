@@ -168,6 +168,9 @@ unset variable is left out) and defaults for the keys above:
   texinputs: [~/latex/house-style]
   author: Jane Doe
 
+extends: NAME (or a folder) builds on another template: its own entries come
+first, the other one fills in the rest.
+
 options:
   -o, --output FILE        output PDF (default: beside the input)
   --format FORMAT[,...]    text, handout or slides (default: text)
@@ -737,47 +740,33 @@ local TEMPLATE_KEYS: {string: string} = {
 	texinputs = "directories", fonts = "directories", description = "text",
 }
 
--- Read the standard template options.template names, if it names one: its
--- files and search directories, and its settings for whatever the command
--- line and the front matter left open.
-local function apply_template(options: Options, root: string)
-	local value = options.template
-	if not value or value == "stix" or value:match("%.tex$") then return end
-	local directory: string
-	if is_template_name(value) then
-		for _, candidate in ipairs(template_directories()) do
-			if is_file(candidate .. "/" .. value .. "/template.yaml") then
-				directory = candidate .. "/" .. value
-				break
-			end
-		end
-		if not directory then
-			fail(("template %s not found; looked for %s/template.yaml in %s"):format(value, value,
-				table.concat(template_directories(), ", ")))
-		end
-	else
-		directory = absolute(value)
-		if not is_file(directory .. "/template.yaml") then
-			fail("expected stix, a .tex file or a template folder with a template.yaml: " .. directory)
-		end
-	end
+local template_folder: function(value: string, base?: string): string
+
+-- One template.yaml: entries not set yet by the templates extending it, and
+-- the folder of the template it extends, if any.
+local apply_template_file: function(options: Options, root: string, directory: string): string
+apply_template_file = function(options: Options, root: string, directory: string): string
 	local file = directory .. "/template.yaml"
 	local metadata, err, line = front_matter_module(root).read(read_file(file))
 	if not metadata then fail(("%s:%d: %s"):format(file, line, err)) end
-	options.template_name, options.template_dir = value, directory
-	options.template_files, options.template_paths, options.template_fonts = {}, {}, {}
 	local settings: {string: FrontMatter.Value} = {}
+	local parent: string
 	local keys: {string} = {}
 	for key in pairs(metadata) do keys[#keys + 1] = key end
 	table.sort(keys)
 	for _, key in ipairs(keys) do
 		local setting = metadata[key]
 		local kind = TEMPLATE_KEYS[key]
-		if kind == "file" then
+		if key == "extends" then
+			if not setting is string or setting == "" then fail(file .. ": key extends expects a template name or folder") end
+			parent = template_folder(setting as string, directory)
+		elseif kind == "file" then
 			if not setting is string then fail(("%s: key %s expects a .tex file or stix"):format(file, key)) end
 			local path = expand_variables(setting as string)
 			if not path then fail(("%s: key %s uses an unset environment variable: %s"):format(file, key, setting as string)) end
-			options.template_files[key] = path == "stix" and "stix" or search_directory(path, directory)
+			if not options.template_files[key] then
+				options.template_files[key] = path == "stix" and "stix" or search_directory(path, directory)
+			end
 		elseif kind == "directories" then
 			if setting is boolean then fail(("%s: key %s expects a folder or a list of folders"):format(file, key)) end
 			local list: {string} = setting is string and { setting } or setting as {string}
@@ -789,12 +778,49 @@ local function apply_template(options: Options, root: string)
 				if path then target[#target + 1] = search_directory(path, directory) end
 			end
 		elseif key == "template" then
-			fail(file .. ": a template cannot name another template")
+			fail(file .. ": a template cannot name another template; use extends")
 		elseif kind ~= "text" then
 			settings[key] = setting
 		end
 	end
 	apply_settings(options, settings, directory, file)
+	return parent
+end
+
+-- The folder of the standard template value names: a name in the template
+-- directories, or a folder, relative to base when given.
+template_folder = function(value: string, base?: string): string
+	if is_template_name(value) then
+		for _, candidate in ipairs(template_directories()) do
+			if is_file(candidate .. "/" .. value .. "/template.yaml") then return candidate .. "/" .. value end
+		end
+		fail(("template %s not found; looked for %s/template.yaml in %s"):format(value, value,
+			table.concat(template_directories(), ", ")))
+	end
+	local directory = search_directory(value, base or lfs.currentdir())
+	if not is_file(directory .. "/template.yaml") then
+		fail("expected stix, a .tex file or a template folder with a template.yaml: " .. directory)
+	end
+	return directory
+end
+
+-- Read the standard template options.template names, if it names one: its
+-- files and search directories, and its settings for whatever the command
+-- line and the front matter left open. A template may extend another
+-- (extends: NAME or a folder, relative to its own): its own entries come
+-- first, and the other one fills in the rest.
+local function apply_template(options: Options, root: string)
+	local value = options.template
+	if not value or value == "stix" or value:match("%.tex$") then return end
+	local directory = template_folder(value)
+	options.template_name, options.template_dir = value, directory
+	options.template_files, options.template_paths, options.template_fonts = {}, {}, {}
+	local read: {string: boolean} = {}
+	while directory do
+		if read[directory] then fail("templates extend each other in a circle: " .. directory) end
+		read[directory] = true
+		directory = apply_template_file(options, root, directory)
+	end
 end
 
 -- The standard templates there are, for --templates.
